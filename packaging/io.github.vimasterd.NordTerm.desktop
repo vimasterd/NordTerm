@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NordTerm
+Comment=Linux terminal and remote sessions workspace
+Exec=nordterm
+Icon=io.github.vimasterd.NordTerm
+Terminal=false
+Categories=System;TerminalEmulator;Network;
+StartupWMClass=io.github.vimasterd.NordTerm

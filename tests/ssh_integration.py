@@ -1,0 +1,96 @@
+"""Isolated localhost SSH/SFTP/tunnel test; requires sshd, ssh, sftp and ssh-keygen."""
+import getpass
+import http.server
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from nordterm.core import Session
+
+def port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+def wait_port(number, process):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError('Server exited: ' + process.stderr.read().decode())
+        try:
+            with socket.create_connection(('127.0.0.1', number), timeout=.2):
+                return
+        except OSError:
+            time.sleep(.1)
+    raise RuntimeError('Server did not become ready')
+
+with tempfile.TemporaryDirectory(prefix='nordterm-ssh-') as directory:
+    root = Path(directory)
+    for name in ('host', 'client'):
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(root / name)], check=True)
+    ssh_port, tunnel_port = port(), port()
+    config = root / 'sshd_config'
+    config.write_text(f'''Port {ssh_port}
+ListenAddress 127.0.0.1
+HostKey {root}/host
+PidFile {root}/sshd.pid
+AuthorizedKeysFile {root}/client.pub
+StrictModes no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+AllowUsers {getpass.getuser()}
+AllowTcpForwarding yes
+Subsystem sftp internal-sftp
+''')
+    pub = (root / 'host.pub').read_text().split()
+    known = root / 'known_hosts'
+    known.write_text(f'[127.0.0.1]:{ssh_port} {pub[0]} {pub[1]}\n')
+    daemon = subprocess.Popen([shutil.which('sshd') or '/usr/sbin/sshd', '-D', '-e', '-f', str(config)], stderr=subprocess.PIPE)
+    tunnel = None
+    server = None
+    try:
+        wait_port(ssh_port, daemon)
+        session = Session(protocol='ssh', host='127.0.0.1', user=getpass.getuser(), port=ssh_port, key=str(root/'client'))
+        def trusted(cmd):
+            return cmd[:-1] + ['-o', f'UserKnownHostsFile={known}', '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes', cmd[-1]]
+        output = subprocess.check_output(trusted(session.command()) + ['printf NORDTERM_SSH_OK'], timeout=10)
+        assert output == b'NORDTERM_SSH_OK', output
+        source, target = root / 'source.txt', root / 'target.txt'
+        source.write_text('NORDTERM_SFTP_OK')
+        session.protocol = 'sftp'
+        subprocess.run(trusted(session.command()), input=f'put {source} {target}\nbye\n'.encode(), check=True, timeout=10, stdout=subprocess.PIPE)
+        assert target.read_text() == source.read_text()
+        session.protocol = 'ssh'
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'NORDTERM_TUNNEL_OK')
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        tunnel = subprocess.Popen(trusted(session.tunnel('L', tunnel_port, '127.0.0.1', server.server_port)), stderr=subprocess.PIPE)
+        wait_port(tunnel_port, tunnel)
+        import urllib.request
+        assert urllib.request.urlopen(f'http://127.0.0.1:{tunnel_port}', timeout=5).read() == b'NORDTERM_TUNNEL_OK'
+        print('SSH integration: verified host key, key authentication, SFTP upload and local tunnel passed')
+    finally:
+        for process in (tunnel, daemon):
+            if process:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+        if server:
+            server.shutdown()
+            server.server_close()

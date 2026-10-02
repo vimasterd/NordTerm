@@ -1,0 +1,129 @@
+"""Validated session commands, private persistence and Linux resource sampling."""
+from dataclasses import dataclass, asdict
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+
+PROTOCOLS = ('local', 'ssh', 'sftp', 'ftp', 'telnet', 'rlogin', 'rsh', 'serial', 'rdp', 'vnc', 'xdmcp')
+
+@dataclass
+class Session:
+    name: str = 'Local terminal'
+    protocol: str = 'local'
+    host: str = ''
+    user: str = ''
+    port: int = 22
+    key: str = ''
+    gateway: str = ''
+    x11: bool = False
+    baud: int = 115200
+
+    def validate(self):
+        if self.protocol not in PROTOCOLS:
+            raise ValueError('Unknown protocol')
+        if not self.name.strip():
+            raise ValueError('Session name is required')
+        if not 1 <= int(self.port) <= 65535:
+            raise ValueError('Port must be between 1 and 65535')
+        for value in (self.host, self.user, self.gateway):
+            if value and (value.startswith('-') or not re.fullmatch(r'[a-zA-Z0-9_@.:[\]/%+~-]+', value)):
+                raise ValueError('Invalid host, username or gateway')
+        if self.protocol != 'local' and not self.host:
+            raise ValueError('Host or device is required')
+        if self.protocol == 'serial' and not self.host.startswith('/dev/'):
+            raise ValueError('Serial device must be under /dev/')
+        if self.gateway and self.protocol not in ('ssh', 'sftp'):
+            raise ValueError('Gateway currently supported only for SSH/SFTP')
+
+    def command(self):
+        self.validate()
+        target = f'{self.user}@{self.host}' if self.user else self.host
+        opts = []
+        if self.key:
+            opts += ['-i', os.path.expanduser(self.key)]
+        if self.gateway:
+            opts += ['-J', self.gateway]
+        if self.protocol == 'local':
+            return [os.environ.get('SHELL', '/bin/bash'), '-l']
+        if self.protocol == 'ssh':
+            return ['ssh', '-p', str(self.port), *opts, *(['-X'] if self.x11 else []), target]
+        if self.protocol == 'sftp':
+            return ['sftp', '-P', str(self.port), *opts, target]
+        if self.protocol == 'ftp':
+            return ['ftp', self.host, str(self.port)]
+        if self.protocol == 'telnet':
+            return ['telnet', self.host, str(self.port)]
+        if self.protocol in ('rlogin', 'rsh'):
+            return [self.protocol, *(['-l', self.user] if self.user else []), self.host]
+        if self.protocol == 'serial':
+            return ['picocom', '-b', str(int(self.baud)), self.host]
+        if self.protocol == 'rdp':
+            return ['xfreerdp', f'/v:{self.host}:{self.port}', *([f'/u:{self.user}'] if self.user else []), '/dynamic-resolution']
+        if self.protocol == 'vnc':
+            return ['vncviewer', f'{self.host}::{self.port}']
+        return ['Xephyr', ':20', '-query', self.host, '-screen', '1280x800', '-once']
+
+    def tunnel(self, kind, bind_port, destination, destination_port):
+        if self.protocol != 'ssh':
+            raise ValueError('Select an SSH session for tunnels')
+        if kind not in ('L', 'R', 'D') or not 1 <= int(bind_port) <= 65535:
+            raise ValueError('Invalid tunnel type or listening port')
+        if kind != 'D':
+            if not re.fullmatch(r'[a-zA-Z0-9_.-]+', destination) or not 1 <= int(destination_port) <= 65535:
+                raise ValueError('Invalid destination')
+        spec = f'127.0.0.1:{int(bind_port)}'
+        if kind != 'D':
+            spec += f':{destination}:{int(destination_port)}'
+        cmd = self.command()
+        return cmd[:-1] + ['-N', '-o', 'ExitOnForwardFailure=yes', f'-{kind}', spec, cmd[-1]]
+
+class Store:
+    def __init__(self, root=None):
+        self.root = Path(root or Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'nordterm')
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.path = self.root / 'sessions.json'
+
+    def load(self):
+        if not self.path.exists():
+            return []
+        data = json.loads(self.path.read_text())
+        sessions = [Session(**s) for s in data]
+        for session in sessions:
+            session.validate()
+        return sessions
+
+    def save(self, sessions):
+        for session in sessions:
+            session.validate()
+        fd, tmp = tempfile.mkstemp(dir=self.root)
+        try:
+            with os.fdopen(fd, 'w') as out:
+                json.dump([asdict(s) for s in sessions], out, indent=2)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(tmp, self.path)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+class Sampler:
+    def __init__(self):
+        self.previous = None
+
+    def sample(self):
+        cpu = [int(v) for v in Path('/proc/stat').read_text().splitlines()[0].split()[1:9]]
+        total, idle = sum(cpu), cpu[3] + cpu[4]
+        usage = 0.0
+        if self.previous:
+            dt, di = total - self.previous[0], idle - self.previous[1]
+            usage = 100 * (dt - di) / dt if dt else 0.0
+        self.previous = total, idle
+        mem = {line.split(':')[0]: int(line.split()[1]) for line in Path('/proc/meminfo').read_text().splitlines()}
+        disk = shutil.disk_usage(Path.home())
+        return {'cpu': usage, 'memory': 100 * (1 - mem['MemAvailable'] / mem['MemTotal']),
+                'memory_text': f"{(mem['MemTotal']-mem['MemAvailable'])/1048576:.1f} / {mem['MemTotal']/1048576:.1f} GiB",
+                'disk': disk.used / disk.total * 100, 'load': os.getloadavg(),
+                'disk_text': f'{disk.used/2**30:.1f} / {disk.total/2**30:.1f} GiB'}

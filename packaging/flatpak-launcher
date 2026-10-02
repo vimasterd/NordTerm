@@ -1,0 +1,3 @@
+#!/bin/sh
+export PYTHONPATH=/app/share/nordterm
+exec python3 -m nordterm "$@"

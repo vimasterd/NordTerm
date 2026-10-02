@@ -1,0 +1,72 @@
+{
+  "app-id": "io.github.vimasterd.NordTerm",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "49",
+  "sdk": "org.gnome.Sdk",
+  "command": "nordterm",
+  "finish-args": [
+    "--share=network",
+    "--share=ipc",
+    "--socket=x11",
+    "--socket=wayland",
+    "--device=dri",
+    "--filesystem=home",
+    "--talk-name=org.freedesktop.Flatpak"
+  ],
+  "modules": [
+    {
+      "name": "vte",
+      "buildsystem": "meson",
+      "config-opts": [
+        "-Dgtk3=true",
+        "-Dgtk4=false",
+        "-Ddocs=false",
+        "-Dvapi=false",
+        "-Dglade=false"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://download.gnome.org/sources/vte/0.80/vte-0.80.1.tar.xz",
+          "sha256": "0cdbd0e983afd9d22e065e323a743160072bf64b453e00b15edbe6f2dcdda46c"
+        },
+        {
+          "type": "archive",
+          "url": "https://github.com/fastfloat/fast_float/archive/refs/tags/v6.1.6.tar.gz",
+          "sha256": "4458aae4b0eb55717968edda42987cabf5f7fc737aee8fede87a70035dba9ab0",
+          "dest": "subprojects/fast_float"
+        },
+        {
+          "type": "shell",
+          "commands": [
+            "cp subprojects/packagefiles/fast_float/meson.build subprojects/fast_float/meson.build"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "nordterm",
+      "buildsystem": "simple",
+      "build-commands": [
+        "mkdir -p /app/share/nordterm /app/bin",
+        "cp -r nordterm /app/share/nordterm/",
+        "install -m755 packaging/flatpak-launcher /app/bin/nordterm",
+        "install -Dm644 packaging/io.github.vimasterd.NordTerm.desktop /app/share/applications/io.github.vimasterd.NordTerm.desktop",
+        "install -Dm644 packaging/io.github.vimasterd.NordTerm.svg /app/share/icons/hicolor/scalable/apps/io.github.vimasterd.NordTerm.svg"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "..",
+          "skip": [
+            ".git",
+            "build",
+            "dist",
+            ".flatpak-builder",
+            "AppDir"
+          ]
+        }
+      ]
+    }
+  ]
+}
