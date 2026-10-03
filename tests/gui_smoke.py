@@ -6,10 +6,15 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 config = tempfile.TemporaryDirectory()
 os.environ['XDG_CONFIG_HOME'] = config.name
-from nordterm.app import Window, Gtk, GLib, Session, Vte, Gdk
+from nordterm.app import Window, Gtk, GLib, Session, Vte, Gdk, terminal_text
 app = Gtk.Application(application_id='io.github.vimasterd.NordTerm.Test')
 app.register(None)
 window = Window(app)
+interactive = next(iter(window.terminals.values()))
+def type_command():
+    interactive['term'].feed_child(b"printf 'NORDTERM_%s\\n' INPUT_OK\n")
+    return False
+GLib.timeout_add_seconds(1, type_command)
 from nordterm.files import Browser, open_editor, Gio
 files_root = Path(config.name) / 'files'
 files_root.mkdir()
@@ -27,10 +32,10 @@ state = window.terminals[page]
 errors = []
 def verify():
     try:
-        state['term'].select_all()
-        text = state['term'].get_text_selected(Vte.Format.TEXT)
+        text = terminal_text(state['term'])
         assert 'NORDTERM_PTY_OK' in text, repr(text)
         assert state['pid'] is None, 'Child exit not observed'
+        assert 'NORDTERM_INPUT_OK' in terminal_text(interactive['term'])
         assert window.bars['memory'].get_fraction() > 0
         assert (files_root / 'copy.txt').read_text() == 'editable text'
         assert len(browser.model) == 2

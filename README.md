@@ -51,7 +51,7 @@ flatpak run io.github.vimasterd.NordTerm
 
 ## AppImage
 
-Собирать в Ubuntu 22.04 x86_64 с `appimage-builder==1.1.0`, `packaging<22`, `lief<0.14`, `ruamel.yaml<0.18`, `patchelf`, `squashfs-tools`, `desktop-file-utils`, `libgdk-pixbuf2.0-bin`, `fakeroot`, `wget`, `file`, `gnupg2`, `zsync`, `libfuse2`:
+Собирать в Ubuntu 22.04 x86_64 с `appimage-builder==1.1.0`, `packaging<22`, `lief<0.14`, `ruamel.yaml<0.18`, `patchelf`, `squashfs-tools`, `desktop-file-utils`, `libgdk-pixbuf2.0-bin`, `libglib2.0-bin`, `libgtk-3-bin`, `fakeroot`, `wget`, `file`, `gnupg2`, `zsync`, `libfuse2`:
 
 ```sh
 ./scripts/build-appimage.sh
@@ -59,7 +59,7 @@ chmod +x dist/NordTerm-*.AppImage
 ./dist/NordTerm-0.1.0-x86_64.AppImage
 ```
 
-Если FUSE недоступен, использовать `--appimage-extract-and-run`. Рецепт включает Python, GTK, VTE и OpenSSH; дополнительные протокольные клиенты пока требуются отдельно. Поддержка ARM пока не подготовлена.
+Если FUSE недоступен, распакуйте через `./dist/NordTerm-0.1.0-x86_64.AppImage --appimage-extract` и запустите `./squashfs-root/AppRun`. Рецепт включает Python, GTK, VTE и OpenSSH; дополнительные протокольные клиенты пока требуются отдельно. Поддержка ARM пока не подготовлена.
 
 ## Проверки
 
@@ -67,6 +67,9 @@ chmod +x dist/NordTerm-*.AppImage
 python3 -m unittest discover -s tests -v
 xvfb-run -a python3 tests/gui_smoke.py
 xvfb-run -a python3 scripts/benchmark.py
+python3 tests/ssh_integration.py  # requires sshd, binds only to localhost
 ```
 
 GUI smoke проверяет реальную команду в PTY, завершение дочернего процесса, метрики, копирование файлов и открытие редактора. Требуются GTK/VTE и Xvfb. Результаты удалённых соединений нельзя считать подтверждёнными этими локальными тестами.
+
+Самопроверка готового пакета: `NordTerm.AppImage --self-test` или `flatpak run io.github.vimasterd.NordTerm --self-test` (нужен графический дисплей; можно использовать Xvfb).

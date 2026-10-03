@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import signal
+import sys
 import socket
 import threading
 import time
@@ -17,6 +18,13 @@ def button(label, callback):
     widget = Gtk.Button(label=label)
     widget.connect('clicked', lambda _: callback())
     return widget
+
+
+def terminal_text(term):
+    if hasattr(term, 'get_text_selected'):
+        term.select_all()
+        return term.get_text_selected(Vte.Format.TEXT) or ''
+    return term.get_text(None, None)[0] or ''
 
 
 class Window(Gtk.ApplicationWindow):
@@ -416,5 +424,27 @@ class Window(Gtk.ApplicationWindow):
 
 def main():
     app = Gtk.Application(application_id='io.github.vimasterd.NordTerm')
-    app.connect('activate', lambda app: app.get_active_window().present() if app.get_active_window() else Window(app))
-    app.run(None)
+    if '--self-test' in sys.argv:
+        errors = []
+        def activate(app):
+            window = Window(app)
+            window.open_monitor()
+            window.open_session(Session(name='Self-test'), ['/bin/sh', '-c', 'printf NORDTERM_PACKAGE_OK; sleep 1'])
+            page = window.tabs.get_nth_page(window.tabs.get_current_page())
+            state = window.terminals[page]
+            def verify():
+                text = terminal_text(state['term'])
+                if 'NORDTERM_PACKAGE_OK' not in text or state['pid'] is not None:
+                    errors.append(text)
+                window.destroy()
+                app.quit()
+                return False
+            GLib.timeout_add_seconds(5, verify)
+        app.connect('activate', activate)
+        app.run([sys.argv[0]])
+        if errors:
+            raise RuntimeError('Package self-test failed: ' + repr(errors))
+        print('NordTerm package self-test passed')
+    else:
+        app.connect('activate', lambda app: app.get_active_window().present() if app.get_active_window() else Window(app))
+        app.run(None)
