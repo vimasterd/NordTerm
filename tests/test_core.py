@@ -1,4 +1,5 @@
 import os
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -40,6 +41,19 @@ class CoreTests(unittest.TestCase):
             original = store.path.read_bytes()
             with self.assertRaises(ValueError):
                 store.save([Session(protocol='ssh', host='-evil')])
+            self.assertEqual(store.path.read_bytes(), original)
+
+    def test_legacy_remote_profile_is_not_opened_as_local_shell(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(tmp)
+            legacy = [{'name': 'VPS', 'protocol': 'local', 'host': 'example.org', 'user': 'alice'},
+                      {'name': 'Local', 'protocol': 'local'}]
+            store.path.write_text(json.dumps(legacy))
+            original = store.path.read_bytes()
+            remote, local = store.load()
+            self.assertEqual(remote.protocol, 'ssh')
+            self.assertEqual(remote.command()[-1], 'alice@example.org')
+            self.assertEqual(local.protocol, 'local')
             self.assertEqual(store.path.read_bytes(), original)
 
     def test_resource_values(self):

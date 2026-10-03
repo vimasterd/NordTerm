@@ -90,7 +90,12 @@ class Store:
         if not self.path.exists():
             return []
         data = json.loads(self.path.read_text())
-        sessions = [Session(**s) for s in data]
+        # 0.1.0 defaulted the creation form to Local and silently ignored host/user.
+        # A legacy Local profile with a host describes a remote connection.
+        # Normalize in memory; preserve the original file until an explicit save.
+        sessions = [Session(**dict(s, protocol='ssh'))
+                    if s.get('protocol') == 'local' and s.get('host') else Session(**s)
+                    for s in data]
         for session in sessions:
             session.validate()
         return sessions

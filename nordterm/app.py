@@ -12,6 +12,7 @@ gi.require_version('Gtk', '3.0')
 gi.require_version('Vte', '2.91')
 from gi.repository import Gtk, Gdk, Gio, GLib, Pango, Vte
 from .core import Session, Store, Sampler, PROTOCOLS
+from .launch import prepare_launch, exit_description
 
 
 def button(label, callback):
@@ -141,7 +142,7 @@ class Window(Gtk.ApplicationWindow):
         self.store.save(self.sessions)
 
     def new_session(self):
-        data = self.form('New session', {'Name': '', 'Protocol': PROTOCOLS, 'Host / device': '',
+        data = self.form('New session', {'Name': '', 'Protocol': ('ssh', 'local', *PROTOCOLS[2:]), 'Host / device': '',
                                        'User': '', 'Port (0 = default)': '0', 'Identity file': '',
                                        'SSH gateway': '', 'X11 forwarding': ('No', 'Yes')})
         if not data:
@@ -153,6 +154,8 @@ class Window(Gtk.ApplicationWindow):
                               int(data['Port (0 = default)']) or defaults.get(protocol, 22),
                               data['Identity file'], data['SSH gateway'], data['X11 forwarding'] == 'Yes')
             session.validate()
+            if session.protocol == 'local' and session.host:
+                raise ValueError('A remote host requires SSH or another remote protocol. Local starts a shell on this computer.')
             self.sessions.append(session)
             try:
                 self.persist()
@@ -215,9 +218,7 @@ class Window(Gtk.ApplicationWindow):
 
     def open_session(self, session, command=None):
         try:
-            argv = command or session.command()
-            if Path('/.flatpak-info').exists():
-                argv = ['flatpak-spawn', '--host', '--watch-bus', '--env=TERM=xterm-256color', *argv]
+            argv, child_env = prepare_launch(command or session.command())
         except ValueError as exc:
             return self.error(exc)
         term = Vte.Terminal()
@@ -231,8 +232,8 @@ class Window(Gtk.ApplicationWindow):
         term.set_colors(fg, bg, [])
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         page.pack_start(term, True, True, 0)
-        self.terminals[page] = {'term': term, 'pid': None, 'session': session}
-        self.add_tab(page, session.name)
+        self.terminals[page] = {'term': term, 'pid': None, 'session': session, 'exit_code': None, 'argv': argv}
+        self.add_tab(page, f'{session.protocol.upper()} · {session.name}')
         def spawned(terminal, pid, error, *args):
             if page not in self.terminals:
                 if pid > 0:
@@ -248,10 +249,12 @@ class Window(Gtk.ApplicationWindow):
         def exited(terminal, status):
             if page in self.terminals:
                 self.terminals[page]['pid'] = None
-                terminal.feed(f'\r\n[Process exited: {status}]\r\n'.encode())
+                self.terminals[page]['exit_code'] = os.waitstatus_to_exitcode(status)
+                terminal.feed(f'\r\n[{exit_description(status)}]\r\n'.encode())
         term.connect('child-exited', exited)
-        term.spawn_async(Vte.PtyFlags.DEFAULT, str(Path.home()), argv, ['TERM=xterm-256color'],
-                         GLib.SpawnFlags.SEARCH_PATH, None, None, -1, None, spawned, None)
+        term.spawn_async(Vte.PtyFlags.DEFAULT, str(Path.home()), argv,
+                         [f'{key}={value}' for key, value in child_env.items()],
+                         GLib.SpawnFlags(Vte.SPAWN_NO_PARENT_ENVV), None, None, -1, None, spawned, None)
         term.grab_focus()
 
     def keypress(self, widget, event):
@@ -423,28 +426,41 @@ class Window(Gtk.ApplicationWindow):
 
 
 def main():
-    app = Gtk.Application(application_id='io.github.vimasterd.NordTerm')
-    if '--self-test' in sys.argv:
+    testing = '--self-test' in sys.argv
+    app = Gtk.Application(application_id='io.github.vimasterd.NordTerm.SelfTest' if testing
+                          else 'io.github.vimasterd.NordTerm',
+                          flags=Gio.ApplicationFlags.NON_UNIQUE if testing else Gio.ApplicationFlags.FLAGS_NONE)
+    if testing:
         errors = []
         def activate(app):
             window = Window(app)
             window.open_monitor()
-            window.open_session(Session(name='Self-test'), ['/bin/sh', '-c', 'printf NORDTERM_PACKAGE_OK; sleep 1'])
-            page = window.tabs.get_nth_page(window.tabs.get_current_page())
-            state = window.terminals[page]
+            checks = []
+            for title, command, marker in [
+                ('Shell test', ['/bin/sh', '-c', 'printf NORDTERM_PACKAGE_OK'], 'NORDTERM_PACKAGE_OK'),
+                ('SSH policy test', ['ssh', '-G', '-F', '/etc/ssh/ssh_config', 'localhost'], None),
+            ]:
+                window.open_session(Session(name=title), command)
+                page = window.tabs.get_nth_page(window.tabs.get_current_page())
+                checks.append((window.terminals[page], marker))
             def verify():
-                text = terminal_text(state['term'])
-                if 'NORDTERM_PACKAGE_OK' not in text or state['pid'] is not None:
-                    errors.append(text)
-                window.destroy()
-                app.quit()
+                try:
+                    for state, marker in checks:
+                        text = terminal_text(state['term'])
+                        if (marker is not None and marker not in text) or state['exit_code'] != 0:
+                            errors.append(text)
+                except Exception as exc:
+                    errors.append(str(exc))
+                finally:
+                    window.destroy()
+                    app.quit()
                 return False
             GLib.timeout_add_seconds(5, verify)
         app.connect('activate', activate)
         app.run([sys.argv[0]])
         if errors:
             raise RuntimeError('Package self-test failed: ' + repr(errors))
-        print('NordTerm package self-test passed')
+        print('NordTerm package self-test passed (PTY shell + host SSH crypto policy)')
     else:
         app.connect('activate', lambda app: app.get_active_window().present() if app.get_active_window() else Window(app))
         app.run(None)

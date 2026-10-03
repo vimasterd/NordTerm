@@ -10,6 +10,19 @@ from nordterm.app import Window, Gtk, GLib, Session, Vte, Gdk, terminal_text
 app = Gtk.Application(application_id='io.github.vimasterd.NordTerm.Test')
 app.register(None)
 window = Window(app)
+# A host must never be silently ignored by a Local profile.
+original_form, original_error = window.form, window.error
+form_errors = []
+def invalid_local_form(title, fields):
+    assert fields['Protocol'][0] == 'ssh'
+    return {'Name': 'Remote', 'Protocol': 'local', 'Host / device': 'example.org',
+            'User': 'alice', 'Port (0 = default)': '0', 'Identity file': '',
+            'SSH gateway': '', 'X11 forwarding': 'No'}
+window.form = invalid_local_form
+window.error = lambda message: form_errors.append(str(message))
+window.new_session()
+assert form_errors and not window.sessions
+window.form, window.error = original_form, original_error
 interactive = next(iter(window.terminals.values()))
 def type_command():
     interactive['term'].feed_child(b"printf 'NORDTERM_%s\\n' INPUT_OK\n")

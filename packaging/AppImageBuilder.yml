@@ -11,7 +11,7 @@ AppDir:
     id: io.github.vimasterd.NordTerm
     name: NordTerm
     icon: io.github.vimasterd.NordTerm
-    version: 0.1.0
+    version: 0.1.1
     exec: usr/bin/python3
     exec_args: '$APPDIR/usr/share/nordterm/launch.py $@'
   apt:
@@ -25,7 +25,6 @@ AppDir:
       - python3-gi
       - gir1.2-gtk-3.0
       - gir1.2-vte-2.91
-      - openssh-client
       - bash
       - coreutils
       - libgtk-3-bin
