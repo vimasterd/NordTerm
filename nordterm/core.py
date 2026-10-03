@@ -1,5 +1,6 @@
 """Validated session commands, private persistence and Linux resource sampling."""
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
+import uuid
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,8 @@ class Session:
     gateway: str = ''
     x11: bool = False
     baud: int = 115200
+    monitoring: bool = False
+    uid: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     def validate(self):
         if self.protocol not in PROTOCOLS:
@@ -66,16 +69,23 @@ class Session:
             return ['vncviewer', f'{self.host}::{self.port}']
         return ['Xephyr', ':20', '-query', self.host, '-screen', '1280x800', '-once']
 
-    def tunnel(self, kind, bind_port, destination, destination_port):
+    def tunnel(self, kind, bind_port, destination, destination_port, bind_address="127.0.0.1"):
         if self.protocol != 'ssh':
             raise ValueError('Select an SSH session for tunnels')
         if kind not in ('L', 'R', 'D') or not 1 <= int(bind_port) <= 65535:
             raise ValueError('Invalid tunnel type or listening port')
         if kind != 'D':
-            if not re.fullmatch(r'[a-zA-Z0-9_.-]+', destination) or not 1 <= int(destination_port) <= 65535:
+            if (not re.fullmatch(r'[a-zA-Z0-9_.:\[\]%-]+', destination) or destination.startswith('-')
+                    or not 1 <= int(destination_port) <= 65535):
                 raise ValueError('Invalid destination')
-        spec = f'127.0.0.1:{int(bind_port)}'
+        if not re.fullmatch(r'[a-zA-Z0-9_.:\[\]-]+', bind_address) or bind_address.startswith('-'):
+            raise ValueError('Invalid listening address')
+        if ':' in bind_address and not bind_address.startswith('['):
+            bind_address = '[' + bind_address + ']'
+        spec = f'{bind_address}:{int(bind_port)}'
         if kind != 'D':
+            if ':' in destination and not destination.startswith('['):
+                destination = '[' + destination + ']'
             spec += f':{destination}:{int(destination_port)}'
         cmd = self.command()
         return cmd[:-1] + ['-N', '-o', 'ExitOnForwardFailure=yes', f'-{kind}', spec, cmd[-1]]

@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shutil
+from .i18n import tr
 
 SYSTEM_PATH = '/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin'
 
@@ -59,4 +60,4 @@ def prepare_launch(argv, environ=None, flatpak=None):
 
 def exit_description(wait_status):
     code = os.waitstatus_to_exitcode(wait_status)
-    return f'Process exited: {code}' if code >= 0 else f'Process terminated by signal {-code}'
+    return tr('Process exited: {code}').format(code=code) if code >= 0 else tr('Process terminated by signal {signal}').format(signal=-code)

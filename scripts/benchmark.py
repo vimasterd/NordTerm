@@ -1,7 +1,10 @@
-"""Measure this GTK process with one idle terminal and active monitoring."""
+"""Measure this GTK process with one idle terminal and empty monitoring tab."""
 import os
 import sys
 import time
+import tempfile
+config = tempfile.TemporaryDirectory()
+os.environ["XDG_CONFIG_HOME"] = config.name
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from nordterm.app import Gtk, GLib, Window

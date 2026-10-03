@@ -48,13 +48,13 @@ Subsystem sftp internal-sftp
                     break
             except OSError:
                 time.sleep(.1)
-        env = dict(os.environ, NORDTERM_SSH_TEST_CONFIG=str(fixture), GDK_BACKEND='x11', GTK_THEME='Adwaita')
+        env = dict(os.environ, NORDTERM_SSH_TEST_CONFIG=str(fixture), GDK_BACKEND='x11', GTK_THEME='Adwaita', XDG_CONFIG_HOME=str(root/'app-config'))
         if len(sys.argv) > 1:
             argv = [sys.argv[1]]
         else:
             env['PYTHONPATH'] = str(Path(__file__).resolve().parents[1])
             argv = [sys.executable, str(Path(__file__).with_name('ssh_pty_probe.py').resolve())]
-        subprocess.run(['xvfb-run', '-a', *argv], env=env, check=True, timeout=25, cwd='/tmp')
+        subprocess.run(['xvfb-run', '-a', '-s', '-screen 0 1440x900x24', *argv], env=env, check=True, timeout=25, cwd='/tmp')
     finally:
         daemon.terminate()
         try:

@@ -1,4 +1,5 @@
 """Asynchronous GIO local/SFTP file browser and remote text editor."""
+from .i18n import tr
 import threading
 from gi.repository import Gtk, Gio, GLib
 
@@ -16,14 +17,14 @@ class Browser(Gtk.Box):
         bar.pack_start(self.location, True, True, 0)
         for label, callback in [('↑', self.up), ('Refresh', lambda: self.load(self.location.get_text())),
                                 ('Upload', self.upload), ('Download', self.download)]:
-            b = Gtk.Button(label=label)
+            b = Gtk.Button(label=tr(label))
             b.connect('clicked', lambda _, cb=callback: cb())
             bar.pack_start(b, False, False, 0)
         self.pack_start(bar, False, False, 0)
         self.model = Gtk.ListStore(str, str, bool, str)
         self.view = Gtk.TreeView(model=self.model)
         for index, title in enumerate(('Name', 'Size')):
-            self.view.append_column(Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=index))
+            self.view.append_column(Gtk.TreeViewColumn(tr(title), Gtk.CellRendererText(), text=index))
         self.view.connect('row-activated', self.activate)
         scroll = Gtk.ScrolledWindow()
         scroll.add(self.view)
@@ -40,7 +41,7 @@ class Browser(Gtk.Box):
         self.current = Gio.File.new_for_uri(uri)
         self.location.set_text(uri)
         self.model.clear()
-        self.status.set_text('Loading…')
+        self.status.set_text(tr('Loading…'))
         def enumerated(file, result):
             if self.cancel.is_cancelled() or generation != self.generation:
                 return
@@ -66,12 +67,12 @@ class Browser(Gtk.Box):
                     if self.cancel.is_cancelled() or generation != self.generation or not items:
                         source.close_async(GLib.PRIORITY_DEFAULT, None, None)
                         if generation == self.generation and not self.cancel.is_cancelled():
-                            self.status.set_text(f'{len(self.model)} items · double-click a file to edit')
+                            self.status.set_text(tr('{count} items').format(count=len(self.model)))
                         return
                     for info in items:
                         folder = info.get_file_type() == Gio.FileType.DIRECTORY
                         child = file.get_child(info.get_name())
-                        self.model.append([info.get_name(), 'Folder' if folder else f'{info.get_size():,} B', folder, child.get_uri()])
+                        self.model.append([info.get_name(), tr('Folder') if folder else f'{info.get_size():,} B', folder, child.get_uri()])
                     source.next_files_async(100, GLib.PRIORITY_DEFAULT, self.cancel, batch)
                 except GLib.Error as exc:
                     if not self.cancel.is_cancelled():
@@ -92,7 +93,7 @@ class Browser(Gtk.Box):
             open_editor(self.window, Gio.File.new_for_uri(row[3]))
 
     def transfer(self, source, destination):
-        self.status.set_text('Transferring…')
+        self.status.set_text(tr('Transferring…'))
         def work():
             try:
                 source.copy(destination, Gio.FileCopyFlags.NONE, self.cancel, None, None)
@@ -110,8 +111,8 @@ class Browser(Gtk.Box):
         threading.Thread(target=work, daemon=True).start()
 
     def upload(self):
-        dialog = Gtk.FileChooserDialog(title='Upload file', transient_for=self.window, action=Gtk.FileChooserAction.OPEN)
-        dialog.add_buttons('Cancel', Gtk.ResponseType.CANCEL, 'Upload', Gtk.ResponseType.OK)
+        dialog = Gtk.FileChooserDialog(title=tr('Upload file'), transient_for=self.window, action=Gtk.FileChooserAction.OPEN)
+        dialog.add_buttons(tr('Cancel'), Gtk.ResponseType.CANCEL, tr('Upload'), Gtk.ResponseType.OK)
         if dialog.run() == Gtk.ResponseType.OK:
             source = Gio.File.new_for_path(dialog.get_filename())
             self.transfer(source, self.current.get_child(source.get_basename()))
@@ -122,12 +123,12 @@ class Browser(Gtk.Box):
         if it is None:
             return
         if model[it][2]:
-            self.status.set_text('Select a file; directory transfer is not implemented')
+            self.status.set_text(tr('Select a file; directory transfer is not implemented'))
             return
         source = Gio.File.new_for_uri(model[it][3])
-        dialog = Gtk.FileChooserDialog(title='Download file', transient_for=self.window, action=Gtk.FileChooserAction.SAVE)
+        dialog = Gtk.FileChooserDialog(title=tr('Download file'), transient_for=self.window, action=Gtk.FileChooserAction.SAVE)
         dialog.set_current_name(source.get_basename())
-        dialog.add_buttons('Cancel', Gtk.ResponseType.CANCEL, 'Download', Gtk.ResponseType.OK)
+        dialog.add_buttons(tr('Cancel'), Gtk.ResponseType.CANCEL, tr('Download'), Gtk.ResponseType.OK)
         if dialog.run() == Gtk.ResponseType.OK:
             self.transfer(source, Gio.File.new_for_path(dialog.get_filename()))
         dialog.destroy()
@@ -138,7 +139,7 @@ def open_editor(window, file):
         try:
             info = source.query_info_finish(result)
             if info.get_size() > 2 * 1024 * 1024:
-                return window.error('Editor limit is 2 MiB')
+                return window.error(tr('Editor limit is 2 MiB'))
             source.load_contents_async(None, loaded)
         except GLib.Error as exc:
             window.error(exc)
@@ -159,7 +160,7 @@ def open_editor(window, file):
         buf.set_modified(False)
         window.editors[page] = buf
         state = {'etag': etag}
-        save = Gtk.Button(label='Save')
+        save = Gtk.Button(label=tr('Save'))
         status = Gtk.Label(label=source.get_parse_name(), xalign=0)
         def write(_):
             content = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
@@ -169,7 +170,7 @@ def open_editor(window, file):
                 try:
                     ok, state['etag'] = file.replace_contents_finish(result)
                     buf.set_modified(False)
-                    status.set_text('Saved · ' + source.get_parse_name())
+                    status.set_text(tr('Saved') + ' · ' + source.get_parse_name())
                 except GLib.Error as exc:
                     status.set_text(str(exc))
                 save.set_sensitive(True)
@@ -183,3 +184,127 @@ def open_editor(window, file):
         page.pack_end(status, False, False, 4)
         window.add_tab(page, source.get_basename())
     file.query_info_async('standard::size', Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT, None, info_done)
+
+
+class RemoteBrowser(Gtk.Box):
+    """SFTP sidebar using the authenticated terminal's control connection."""
+    def __init__(self, window, connection):
+        from .i18n import tr
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=5, margin=6)
+        self.window, self.connection = window, connection
+        self.closed, self.busy = False, False
+        self.current = '.'
+        self.connect('destroy', self.destroyed)
+        self.pack_start(Gtk.Label(label=tr('Server files'), xalign=0), False, False, 0)
+        self.location = Gtk.Entry(text=tr('.'), width_chars=22)
+        self.location.connect('activate', lambda _: self.load(self.location.get_text()))
+        self.pack_start(self.location, False, False, 0)
+        bar = Gtk.Box(spacing=4)
+        import posixpath
+        for label, callback in [('↑', lambda: self.load(posixpath.dirname(self.current))),
+                                ('Refresh', lambda: self.load(self.current)),
+                                ('Upload', self.upload), ('Download', self.download)]:
+            widget = Gtk.Button(label=tr(label))
+            widget.connect('clicked', lambda _, cb=callback: cb())
+            bar.pack_start(widget, False, False, 0)
+        self.pack_start(bar, False, False, 0)
+        self.model = Gtk.ListStore(str, str, bool, str)
+        self.view = Gtk.TreeView(model=self.model)
+        for index, title in enumerate(('Name', 'Size')):
+            renderer = Gtk.CellRendererText()
+            column = Gtk.TreeViewColumn(tr(title), renderer, text=index)
+            column.set_resizable(True)
+            self.view.append_column(column)
+        self.view.connect('row-activated', self.activate)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_min_content_width(280)
+        scroll.add(self.view)
+        self.pack_start(scroll, True, True, 0)
+        self.status = Gtk.Label(label=tr('Waiting for SSH login…'), xalign=0, wrap=True)
+        self.status.set_max_width_chars(36)
+        self.pack_start(self.status, False, False, 0)
+        self.started = False
+
+    def destroyed(self, *_):
+        self.closed = True
+
+    def connected(self):
+        if not self.started and self.connection.ready:
+            self.started = True
+            self.load('.')
+
+    def work(self, operation, done):
+        from .remote import SFTP
+        from .i18n import tr
+        if self.busy:
+            return
+        if not self.connection.ready:
+            self.status.set_text(tr('Connect to the server in the terminal first'))
+            return
+        self.busy = True
+        self.status.set_text(tr('Working…'))
+        def run():
+            try:
+                with SFTP(self.connection, lambda: self.closed) as sftp:
+                    result, error = operation(sftp), None
+            except Exception as exc:
+                result, error = None, str(exc)
+            def finish():
+                self.busy = False
+                if not self.closed:
+                    if error:
+                        self.status.set_text(tr('SFTP unavailable or operation failed') + ': ' + error)
+                    else:
+                        done(result)
+                return False
+            GLib.idle_add(finish)
+        threading.Thread(target=run, daemon=True).start()
+
+    def load(self, path):
+        from .i18n import tr
+        def loaded(result):
+            self.current, rows = result
+            self.location.set_text(self.current)
+            self.model.clear()
+            for name, size, folder, remote in rows:
+                self.model.append([name.encode('utf-8', 'replace').decode(), tr('Folder') if folder else f'{size:,} B', folder, remote])
+            self.status.set_text(tr('{count} items').format(count=len(rows)))
+        self.work(lambda sftp: sftp.listdir(path), loaded)
+
+    def activate(self, _, path, column):
+        row = self.model[path]
+        if row[2]:
+            self.load(row[3])
+        else:
+            self.download()
+
+    def upload(self):
+        from .i18n import tr
+        from pathlib import Path
+        import posixpath
+        dialog = Gtk.FileChooserDialog(title=tr('Upload file'), transient_for=self.window, action=Gtk.FileChooserAction.OPEN)
+        dialog.add_buttons(tr('Cancel'), Gtk.ResponseType.CANCEL, tr('Upload'), Gtk.ResponseType.OK)
+        if dialog.run() == Gtk.ResponseType.OK:
+            source = dialog.get_filename()
+            destination = posixpath.join(self.current, Path(source).name)
+            self.work(lambda sftp: sftp.upload(source, destination), lambda _: self.load(self.current))
+        dialog.destroy()
+
+    def download(self):
+        from .i18n import tr
+        import posixpath
+        model, it = self.view.get_selection().get_selected()
+        if it is None:
+            return
+        if model[it][2]:
+            self.status.set_text(tr('Select a file; directory transfer is not implemented'))
+            return
+        remote = model[it][3]
+        dialog = Gtk.FileChooserDialog(title=tr('Download file'), transient_for=self.window, action=Gtk.FileChooserAction.SAVE)
+        dialog.set_current_name(posixpath.basename(remote))
+        dialog.add_buttons(tr('Cancel'), Gtk.ResponseType.CANCEL, tr('Download'), Gtk.ResponseType.OK)
+        if dialog.run() == Gtk.ResponseType.OK:
+            destination = dialog.get_filename()
+            self.work(lambda sftp: sftp.download(remote, destination),
+                      lambda _: self.status.set_text(tr('Downloaded') + ': ' + destination))
+        dialog.destroy()

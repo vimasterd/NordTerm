@@ -49,7 +49,8 @@ def verify():
         assert 'NORDTERM_PTY_OK' in text, repr(text)
         assert state['pid'] is None, 'Child exit not observed'
         assert 'NORDTERM_INPUT_OK' in terminal_text(interactive['term'])
-        assert window.bars['memory'].get_fraction() > 0
+        assert not window.samples, 'Local host must not be monitored'
+        assert not window.monitor_rows
         assert (files_root / 'copy.txt').read_text() == 'editable text'
         assert len(browser.model) == 2
         assert len(window.editors) == 1

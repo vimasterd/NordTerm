@@ -12,6 +12,8 @@ import threading
 import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from nordterm.core import Session
+from nordterm.remote import Connection, SFTP
+from nordterm.monitoring import RemoteSampler
 
 def port():
     with socket.socket() as s:
@@ -54,6 +56,8 @@ Subsystem sftp internal-sftp
     known.write_text(f'[127.0.0.1]:{ssh_port} {pub[0]} {pub[1]}\n')
     daemon = subprocess.Popen([shutil.which('sshd') or '/usr/sbin/sshd', '-D', '-e', '-f', str(config)], stderr=subprocess.PIPE)
     tunnel = None
+    master = None
+    connection = None
     server = None
     try:
         wait_port(ssh_port, daemon)
@@ -81,9 +85,46 @@ Subsystem sftp internal-sftp
         wait_port(tunnel_port, tunnel)
         import urllib.request
         assert urllib.request.urlopen(f'http://127.0.0.1:{tunnel_port}', timeout=5).read() == b'NORDTERM_TUNNEL_OK'
+        connection = Connection(session)
+        master = subprocess.Popen(trusted(connection.master()) + ['sleep 60'], stderr=subprocess.PIPE)
+        deadline = time.monotonic() + 8
+        while not connection.ready and time.monotonic() < deadline:
+            if master.poll() is not None:
+                raise RuntimeError(master.stderr.read().decode())
+            time.sleep(.1)
+        assert connection.ready
+        with SFTP(connection) as sftp:
+            remote = str(root / 'spaces ;$(echo bad) Русский.txt')
+            sftp.upload(source, remote)
+            path, rows = sftp.listdir(str(root))
+            assert any(row[0] == Path(remote).name for row in rows), rows
+            downloaded = root / 'downloaded.txt'
+            sftp.download(remote, downloaded)
+            assert downloaded.read_bytes() == source.read_bytes()
+            for operation in (lambda: sftp.upload(source, remote), lambda: sftp.download(remote, downloaded)):
+                try:
+                    operation()
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError('Must not overwrite existing files')
+        sampler = RemoteSampler()
+        first = sampler.sample(session, connection)
+        assert first['available'] and first['memory'] is not None, first
+        time.sleep(.2)
+        second = sampler.sample(session, connection)
+        assert second['cpu'] is not None and second['disk'] is not None, second
+        master.terminate()
+        master.wait(timeout=5)
+        try:
+            with SFTP(connection):
+                raise AssertionError('Must not reconnect without control master')
+        except OSError:
+            pass
+        print('Remote backend: SFTP list/upload/download, literal paths, overwrite protection, shared SSH, remote metrics passed')
         print('SSH integration: verified host key, key authentication, SFTP upload and local tunnel passed')
     finally:
-        for process in (tunnel, daemon):
+        for process in (master, tunnel, daemon):
             if process:
                 process.terminate()
                 try:
@@ -91,6 +132,8 @@ Subsystem sftp internal-sftp
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+        if connection:
+            connection.close()
         if server:
             server.shutdown()
             server.server_close()
