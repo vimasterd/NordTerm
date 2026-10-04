@@ -6,6 +6,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 config = tempfile.TemporaryDirectory()
 os.environ['XDG_CONFIG_HOME'] = config.name
+os.environ['SHELL'] = '/bin/sh'
 from nordterm.app import Window, Gtk, GLib, Session, Vte, Gdk, terminal_text
 app = Gtk.Application(application_id='io.github.vimasterd.NordTerm.Test')
 app.register(None)
@@ -23,7 +24,9 @@ window.error = lambda message: form_errors.append(str(message))
 window.new_session()
 assert form_errors and not window.sessions
 window.form, window.error = original_form, original_error
-interactive = next(iter(window.terminals.values()))
+# Keep the input test independent of slow/distribution-specific login scripts.
+input_page = window.open_session(Session(name='Input test'), ['/bin/sh'])
+interactive = window.terminals[input_page]
 def type_command():
     interactive['term'].feed_child(b"printf 'NORDTERM_%s\\n' INPUT_OK\n")
     return False
@@ -48,7 +51,7 @@ def verify():
         text = terminal_text(state['term'])
         assert 'NORDTERM_PTY_OK' in text, repr(text)
         assert state['pid'] is None, 'Child exit not observed'
-        assert 'NORDTERM_INPUT_OK' in terminal_text(interactive['term'])
+        assert 'NORDTERM_INPUT_OK' in terminal_text(interactive['term']), repr(terminal_text(interactive['term']))
         assert not window.samples, 'Local host must not be monitored'
         assert not window.monitor_rows
         assert (files_root / 'copy.txt').read_text() == 'editable text'

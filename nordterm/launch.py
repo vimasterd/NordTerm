@@ -17,7 +17,7 @@ def terminal_environment(environ=None):
                 'PYTHONHOME', 'PYTHONPATH', 'GI_TYPELIB_PATH', 'GTK_PATH',
                 'GTK_EXE_PREFIX', 'GTK_DATA_PREFIX', 'GDK_PIXBUF_MODULEDIR',
                 'GDK_PIXBUF_MODULE_FILE', 'GIO_MODULE_DIR', 'GSETTINGS_SCHEMA_DIR',
-                'GCONV_PATH', 'ARGV0',
+                'GCONV_PATH', 'ARGV0', 'OPENSSL_CONF', 'OPENSSL_MODULES', 'OPENSSL_ENGINES',
             }:
                 env.pop(key, None)
         for key in ('PATH', 'XDG_DATA_DIRS', 'XDG_CONFIG_DIRS'):

@@ -7,6 +7,8 @@ class LaunchTests(unittest.TestCase):
         original = {'APPDIR': '/tmp/bundle', 'APPDIR_EXEC_PATH': '/tmp/bundle/usr/bin/python3',
                     'APPRUN_ORIGINAL_APPIMAGE': '/tmp/NordTerm.AppImage',
                     'APPRUN_STARTUP_APPIMAGE': '/tmp/NordTerm.AppImage',
+                    'OPENSSL_CONF': '/tmp/bundle/openssl.cnf', 'OPENSSL_MODULES': '/tmp/bundle/modules',
+                    'OPENSSL_ENGINES': '/tmp/bundle/engines',
                     'LD_LIBRARY_PATH': '/tmp/bundle/lib', 'LD_PRELOAD': '/tmp/bundle/hooks.so',
                     'PYTHONHOME': '/tmp/bundle/usr', 'PYTHONPATH': '/tmp/bundle/python',
                     'PATH': '/tmp/bundle/usr/bin:/usr/bin:/bin',
@@ -14,7 +16,7 @@ class LaunchTests(unittest.TestCase):
                     'SSH_AUTH_SOCK': '/run/user/1000/agent', 'SSH_ASKPASS_REQUIRE': 'force',
                     'DISPLAY': ':42', 'LANG': 'ru_RU.UTF-8'}
         env = terminal_environment(original)
-        self.assertFalse(any(key.startswith(('APPDIR', 'APPRUN_', 'LD_', 'PYTHON')) for key in env))
+        self.assertFalse(any(key.startswith(('APPDIR', 'APPRUN_', 'LD_', 'PYTHON', 'OPENSSL_')) for key in env))
         self.assertEqual(env['PATH'], '/usr/bin:/bin')
         self.assertEqual(env['XDG_DATA_DIRS'], '/usr/share')
         self.assertEqual(env['SSH_AUTH_SOCK'], original['SSH_AUTH_SOCK'])

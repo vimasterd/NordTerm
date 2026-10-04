@@ -39,18 +39,49 @@ source = root / 'gui-source.txt'
 source.write_text('GUI SFTP transfer')
 remote = str(root / 'gui-upload.txt')
 download = root / 'gui-download.txt'
-transfer = {'started': False, 'done': False}
+transfer = {'started': False, 'done': False, 'editor_started': False, 'saved': False}
 def transfer_when_ready():
     if not auto_state['connection'].ready or not browser.started or browser.busy:
         return True
     assert browser.model, 'Automatic SFTP directory listing is empty'
     transfer['started'] = True
+    def downloaded(_):
+        transfer['done'] = True
+        browser.load(str(root))
     def uploaded(_):
         browser.work(lambda sftp: sftp.download(remote, download),
-                     lambda _: transfer.update(done=True))
+                     downloaded)
     browser.work(lambda sftp: sftp.upload(source, remote), uploaded)
     return False
 GLib.timeout_add_seconds(1, transfer_when_ready)
+
+def exercise_editor():
+    if not transfer['done'] or browser.busy:
+        return True
+    if not transfer['editor_started']:
+        for row in browser.model:
+            if row[3] == remote:
+                browser.view.get_selection().select_iter(row.iter)
+                browser.activate(browser.view, row.path, None)
+                transfer['editor_started'] = True
+                return True
+        return True
+    if not window.editors:
+        return True
+    editor_page, buffer = next(iter(window.editors.items()))
+    if not transfer.get('save_requested'):
+        buffer.set_text('Saved from NordTerm editor')
+        save_button = editor_page.get_children()[0].get_children()[0]
+        save_button.clicked()
+        transfer['save_requested'] = True
+        return True
+    if buffer.get_modified():
+        return True
+    transfer['saved'] = True
+    window.tabs.set_current_page(window.tabs.page_num(auto_page))
+    return False
+GLib.timeout_add(150, exercise_editor)
+
 errors = []
 
 
@@ -61,8 +92,10 @@ def verify():
         assert state['pid'] is None, repr(text)
         assert state['exit_code'] == 7, repr(text)
         assert '[' + tr('Process exited: {code}').format(code=7) + ']' in text, repr(text)
-        assert window.tabs.get_n_pages() == 4
+        assert window.tabs.get_n_pages() == 5
         assert auto_state['connection'].ready
+        assert transfer['saved'], transfer
+        assert Path(remote).read_text() == 'Saved from NordTerm editor'
         assert transfer['done'] and download.read_text() == 'GUI SFTP transfer', transfer
         assert sampling_key(automatic) in window.samples
         assert sampling_key(unselected) not in window.samples, 'Unselected resources must not be polled'

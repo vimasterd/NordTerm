@@ -4,6 +4,7 @@ from pathlib import Path
 import signal
 import sys
 import time
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import gi
@@ -35,6 +36,9 @@ class Window(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title=tr('NordTerm — Linux workspace'))
         self.set_default_size(1200, 760)
+        style = Gtk.CssProvider()
+        style.load_from_data(b"button.nordterm-file-action { min-width: 20px; min-height: 20px; padding: 3px; } .nordterm-sidebar header tab { padding: 4px; min-width: 16px; }")
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.store = Store()
         configure(self.store.root)
         self.set_title(tr('NordTerm — Linux workspace'))
@@ -48,6 +52,10 @@ class Window(Gtk.ApplicationWindow):
         self.monitor = None
 
         self.closed = False
+        from .auth import AuthBroker
+        self.auth = AuthBroker(self)
+        self.monitor_services = {}
+        self.tunnel_states = {}
         try:
             self.sessions = self.store.load()
         except (ValueError, OSError, TypeError) as exc:
@@ -62,8 +70,8 @@ class Window(Gtk.ApplicationWindow):
         toolbar.set_border_width(8)
         for label, callback in [('＋ Session', self.new_session), ('⌘ Terminal', lambda: self.open_session(Session())),
                                 ('▥ Monitoring', self.open_monitor), ('⇄ Tunnels', self.new_tunnel),
-                                ('Files', self.files), ('Editor', self.editor), ('Multi-exec', self.broadcast),
-                                ('Macro', self.macro), ('Tools', self.tools)]:
+                                ('Files', self.files), ('☰', self.toggle_sidebar), ('Editor', self.editor), ('Multi-exec', self.broadcast),
+                                ('Macro', self.macro), ('Tools', self.tools), ('Settings', self.settings)]:
             toolbar.pack_start(button(label, callback), False, False, 0)
         language = Gtk.ComboBoxText()
         language.append('en', 'English')
@@ -74,6 +82,7 @@ class Window(Gtk.ApplicationWindow):
         toolbar.pack_end(language, False, False, 0)
         root.pack_start(toolbar, False, False, 0)
         split = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.main_split = split
         root.pack_start(split, True, True, 0)
         sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         sidebar.set_border_width(10)
@@ -82,15 +91,32 @@ class Window(Gtk.ApplicationWindow):
         search.connect('search-changed', lambda e: self.refresh(e.get_text()))
         sidebar.pack_start(search, False, False, 0)
         self.session_list = Gtk.ListBox()
+        self.session_list.set_activate_on_single_click(False)
+        self.session_gesture = Gtk.GestureMultiPress.new(self.session_list)
+        self.session_gesture.set_button(3)
+        self.session_gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self.session_gesture.connect('pressed', self.right_click)
         self.session_list.connect('row-activated', lambda _, row: self.open_session(row.session))
         scroll = Gtk.ScrolledWindow()
         scroll.add(self.session_list)
         sidebar.pack_start(scroll, True, True, 0)
         sidebar.pack_start(button('Delete selected session', self.delete_session), False, False, 0)
-        split.pack1(sidebar, False, False)
-        split.set_position(240)
+        self.sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.sidebar.pack_start(button('Hide sidebar', self.toggle_sidebar), False, False, 2)
+        self.side_tabs = Gtk.Notebook()
+        self.side_tabs.get_style_context().add_class('nordterm-sidebar')
+        self.side_tabs.set_tab_pos(Gtk.PositionType.LEFT)
+        self.side_tabs.append_page(sidebar, Gtk.Label(label=tr('Sessions'), angle=90))
+        self.file_stack = Gtk.Stack()
+        self.file_empty = Gtk.Label(label=tr('Connect to a server to browse files'), wrap=True, max_width_chars=22)
+        self.file_stack.add_named(self.file_empty, 'empty')
+        self.side_tabs.append_page(self.file_stack, Gtk.Label(label=tr('Files'), angle=90))
+        self.sidebar.pack_start(self.side_tabs, True, True, 0)
+        split.pack1(self.sidebar, False, False)
+        split.set_position(270)
         self.tabs = Gtk.Notebook(scrollable=True)
         split.pack2(self.tabs, True, False)
+        self.tabs.connect('switch-page', self.switch_page)
         self.status = Gtk.Label(label=tr('Ready · native VTE · Ctrl+Shift+T new terminal'), xalign=0)
         self.status.set_margin_start(10)
         root.pack_end(self.status, False, False, 5)
@@ -129,6 +155,9 @@ class Window(Gtk.ApplicationWindow):
                 entry.set_active(value)
             else:
                 entry = Gtk.Entry(text=str(value), width_chars=36)
+                if key == 'Password (blank = keep saved)':
+                    entry.set_visibility(False)
+                    entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
             widgets[key] = entry
             grid.attach(entry, 1, index, 1, 1)
         if title == 'SSH tunnel':
@@ -176,7 +205,7 @@ class Window(Gtk.ApplicationWindow):
             box.pack_start(Gtk.Label(label=session.name, xalign=0), False, False, 0)
             box.pack_start(Gtk.Label(label=f'{session.protocol.upper()}  {session.host}', xalign=0), False, False, 0)
             row.add(box)
-            row.connect('button-press-event', self.session_menu)
+
             self.session_list.add(row)
         self.session_list.show_all()
 
@@ -192,7 +221,10 @@ class Window(Gtk.ApplicationWindow):
             return
         from .tunnels import save_json
         try:
-            save_json(self.store.root / 'settings.json', {'language': language})
+            from .vault import settings
+            values = settings(self.store.root)
+            values['language'] = language
+            save_json(self.store.root / 'settings.json', values)
         except OSError as exc:
             return self.error(exc)
         dialog = Gtk.MessageDialog(transient_for=self, modal=True, buttons=Gtk.ButtonsType.OK,
@@ -201,8 +233,52 @@ class Window(Gtk.ApplicationWindow):
         dialog.run()
         dialog.destroy()
 
+    def settings(self):
+        from .vault import settings, atomic_json
+        dialog = Gtk.Dialog(title=tr('Settings'), transient_for=self, modal=True)
+        dialog.add_buttons(tr('Cancel'), Gtk.ResponseType.CANCEL, tr('Save'), Gtk.ResponseType.OK)
+        box = dialog.get_content_area()
+        box.set_border_width(16)
+        box.pack_start(Gtk.Label(label=tr('Password storage'), xalign=0), False, False, 6)
+        storage = Gtk.ComboBoxText()
+        storage.append('keyring', tr('System keyring'))
+        storage.append('master', tr('Encrypted vault with master password'))
+        storage.set_active_id(self.auth.vault.backend)
+        box.pack_start(storage, False, False, 6)
+        box.pack_start(Gtk.Label(label=tr('Existing passwords stay in their original storage. Re-save session passwords after switching. Unlock the master vault once per application launch.'),
+                                 wrap=True, max_width_chars=60), False, False, 8)
+        dialog.show_all()
+        if dialog.run() == Gtk.ResponseType.OK:
+            try:
+                values = settings(self.store.root)
+                values['password_storage'] = storage.get_active_id()
+                atomic_json(self.store.root / 'settings.json', values)
+                self.auth.vault.backend = values['password_storage']
+                self.auth.passwords.clear()
+            except (ValueError, OSError) as exc:
+                self.error(exc)
+        dialog.destroy()
+
+    def toggle_sidebar(self):
+        self.sidebar.set_visible(not self.sidebar.get_visible())
+
+    def switch_page(self, notebook, page, number):
+        state = self.terminals.get(page, {})
+        if state.get('browser'):
+            self.file_stack.set_visible_child(state['browser'])
+        elif page not in self.editors:
+            self.file_stack.set_visible_child(self.file_empty)
+            self.side_tabs.set_current_page(0)
+
+    def right_click(self, gesture, count, x, y):
+        row = self.session_list.get_row_at_y(int(y))
+        if row is None:
+            return
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self.session_menu(row, None)
+
     def session_menu(self, row, event):
-        if event.button != 3:
+        if event is not None and event.button != 3:
             return False
         self.session_list.select_row(row)
         menu = Gtk.Menu()
@@ -214,12 +290,13 @@ class Window(Gtk.ApplicationWindow):
             item.connect('activate', lambda _, cb=callback: cb())
             menu.append(item)
         menu.show_all()
+        self.context_menu = menu
         menu.popup_at_pointer(event)
         return True
 
     def duplicate_session(self, session):
         import uuid
-        copy = replace(session, name=session.name + tr(' (copy)'), uid=uuid.uuid4().hex)
+        copy = replace(session, name=session.name + tr(' (copy)'), uid=uuid.uuid4().hex, save_password=False)
         self.sessions.append(copy)
         try:
             self.persist()
@@ -236,7 +313,8 @@ class Window(Gtk.ApplicationWindow):
             'Name': selected.name, 'Protocol': protocols, 'Host / device': selected.host,
             'User': selected.user, 'Port (0 = default)': str(selected.port), 'Identity file': selected.key,
             'SSH gateway': selected.gateway, 'X11 forwarding': ('Yes', 'No') if selected.x11 else ('No', 'Yes'),
-            'Monitoring': selected.monitoring})
+            'Monitoring': selected.monitoring, 'Password (blank = keep saved)': '',
+            'Save password': selected.save_password})
         if not data:
             return
         try:
@@ -245,27 +323,52 @@ class Window(Gtk.ApplicationWindow):
             session = replace(selected, name=data['Name'], protocol=protocol, host=data['Host / device'],
                               user=data['User'], port=int(data['Port (0 = default)']) or defaults.get(protocol, 22),
                               key=data['Identity file'], gateway=data['SSH gateway'], x11=data['X11 forwarding'] == 'Yes',
-                              monitoring=data.get('Monitoring', False))
+                              monitoring=data.get('Monitoring', False), save_password=data.get('Save password', False))
             session.validate()
             if session.protocol == 'local' and session.host:
                 raise ValueError('A remote host requires SSH or another remote protocol. Local starts a shell on this computer.')
             if session.monitoring and session.protocol in ('local', 'serial'):
                 raise ValueError('Monitoring is available for remote resources only')
-            original = self.sessions[:]
-            if existing:
-                self.sessions[self.sessions.index(existing)] = session
+            password = data.get('Password (blank = keep saved)', '')
+            if password:
+                from .auth import credential_key
+                self.auth.passwords[credential_key(session)] = password
+            def commit():
+                original = self.sessions[:]
+                if existing and existing in self.sessions:
+                    self.sessions[self.sessions.index(existing)] = session
+                else:
+                    self.sessions.append(session)
+                try:
+                    self.persist()
+                except Exception as exc:
+                    self.sessions = original
+                    return self.error(exc)
+                self.refresh()
+                self.refresh_monitor()
+                self.samples.pop(sampling_key(session), None)
+                for key, service in list(self.monitor_services.items()):
+                    if service.session.uid == session.uid:
+                        self.monitor_services.pop(key).stop()
+                if not existing:
+                    self.open_session(session)
+                return False
+            if session.save_password or (existing and existing.save_password):
+                def credentials():
+                    try:
+                        if session.save_password:
+                            if password:
+                                self.auth.vault.set(session, password)
+                            elif not self.auth.vault.get(session):
+                                raise ValueError(tr('Enter a password to save'))
+                        elif existing:
+                            self.auth.vault.delete(existing)
+                        GLib.idle_add(commit)
+                    except Exception as exc:
+                        GLib.idle_add(self.error, str(exc))
+                threading.Thread(target=credentials, daemon=True).start()
             else:
-                self.sessions.append(session)
-            try:
-                self.persist()
-            except Exception:
-                self.sessions = original
-                raise
-            self.refresh()
-            self.refresh_monitor()
-            self.samples.pop(sampling_key(session), None)
-            if not existing:
-                self.open_session(session)
+                commit()
         except (ValueError, OSError) as exc:
             self.error(tr(str(exc)))
 
@@ -278,6 +381,13 @@ class Window(Gtk.ApplicationWindow):
                 self.persist()
                 self.refresh()
                 self.refresh_monitor()
+                if session.save_password:
+                    def forget():
+                        try:
+                            self.auth.vault.delete(session)
+                        except Exception as exc:
+                            GLib.idle_add(self.error, str(exc))
+                    threading.Thread(target=forget, daemon=True).start()
             except (OSError, ValueError) as exc:
                 self.sessions = original
                 self.error(exc)
@@ -301,6 +411,10 @@ class Window(Gtk.ApplicationWindow):
 
     def stop(self, page):
         state = self.terminals.pop(page, None)
+        if state:
+            self.auth.revoke(state.get('auth_env'))
+            if state.get('browser'):
+                state['browser'].destroy()
         if state and state.get('connection'):
             state['connection'].close()
         if state and state['pid']:
@@ -326,10 +440,16 @@ class Window(Gtk.ApplicationWindow):
 
     def open_session(self, session, command=None):
         connection = None
+        auth_env = None
         try:
             if session.protocol == 'ssh' and command is None:
                 connection = Connection(session)
-            argv, child_env = prepare_launch(command or (connection.master() if connection else session.command()))
+            if connection:
+                from .background import authenticated_launch
+                auth_env = self.auth.register(session, interactive=True)
+                argv, child_env = authenticated_launch(connection.master(), auth_env)
+            else:
+                argv, child_env = prepare_launch(command or session.command())
         except (ValueError, OSError) as exc:
             if connection:
                 connection.close()
@@ -348,16 +468,16 @@ class Window(Gtk.ApplicationWindow):
         if connection:
             from .files import RemoteBrowser
             browser = RemoteBrowser(self, connection)
-            split = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
-            split.pack1(browser, False, False)
-            split.pack2(term, True, False)
-            split.set_position(320)
-            page.pack_start(split, True, True, 0)
-        else:
-            page.pack_start(term, True, True, 0)
+            self.file_stack.add_named(browser, connection.socket)
+            browser.show_all()
+        page.pack_start(term, True, True, 0)
         self.terminals[page] = {'term': term, 'pid': None, 'session': session, 'exit_code': None, 'argv': argv,
-                                'connection': connection, 'browser': browser}
+                                'connection': connection, 'browser': browser, 'auth_env': auth_env}
         self.add_tab(page, f'{session.protocol.upper()} · ' + (tr('Local terminal') if session.protocol == 'local' and session.name == 'Local terminal' else session.name))
+        if browser:
+            self.file_stack.set_visible_child(browser)
+            self.side_tabs.set_current_page(1)
+            self.sidebar.show()
         def spawned(terminal, pid, error, *args):
             if page not in self.terminals:
                 if pid > 0:
@@ -378,6 +498,7 @@ class Window(Gtk.ApplicationWindow):
                 self.terminals[page]['pid'] = None
                 self.terminals[page]['exit_code'] = os.waitstatus_to_exitcode(status)
                 terminal.feed(f'\r\n[{exit_description(status)}]\r\n'.encode())
+                self.auth.revoke(auth_env)
                 if connection:
                     connection.close()
                     browser.status.set_text(tr('Disconnected'))
@@ -420,42 +541,91 @@ class Window(Gtk.ApplicationWindow):
         for child in self.monitor.get_children():
             child.destroy()
         self.monitor_rows = {}
-        self.monitor.pack_start(Gtk.Label(label=tr('Select resources to monitor. Only checked resources are polled every 10 seconds.'),
+        self.monitor.pack_start(Gtk.Label(label=tr('Selected resources are monitored in the background, even with all terminal tabs closed.'),
                                            xalign=0, wrap=True), False, False, 0)
-        self.monitor.pack_start(Gtk.Label(label=tr('SSH metrics: Linux CPU, memory, root disk, total network RX/TX. Other protocols: TCP availability.'),
-                                           xalign=0, wrap=True), False, False, 0)
+        self.monitor_model = Gtk.ListStore(bool, str, str, str, int, int, int, str, str, str, str, str, str, str, str)
+        self.monitor_view = Gtk.TreeView(model=self.monitor_model)
+        self.monitor_view.set_rules_hint(True)
+        toggle = Gtk.CellRendererToggle()
+        toggle.connect('toggled', self.monitor_toggled)
+        self.monitor_view.append_column(Gtk.TreeViewColumn(tr('Monitor'), toggle, active=0))
+        for name, column in [('Resource', 1), ('Availability', 3), ('CPU', 4), ('Memory', 5),
+                             ('Disk /', 6), ('↓ Receive', 7), ('↑ Send', 8), ('Updated', 9)]:
+            if column in (4, 5, 6):
+                renderer = Gtk.CellRendererProgress()
+                col = Gtk.TreeViewColumn(tr(name), renderer, value=column, text=column + 7)
+                col.set_min_width(90)
+            else:
+                renderer = Gtk.CellRendererText()
+                col = Gtk.TreeViewColumn(tr(name), renderer, text=column)
+                if column == 3:
+                    col.add_attribute(renderer, 'foreground', 14)
+            col.set_resizable(True)
+            self.monitor_view.append_column(col)
+        self.monitor_profiles = [s for s in self.sessions if s.protocol not in ('local', 'serial')]
+        for session in self.monitor_profiles:
+            it = self.monitor_model.append([session.monitoring, session.name + '\n' + session.host + ':' + str(session.port),
+                                            session.uid, tr('Waiting…') if session.monitoring else tr('Not monitored'),
+                                            0, 0, 0, '—', '—', '—', '', '—', '—', '—', '#777777'])
+            self.monitor_rows[session.uid] = self.monitor_model[it]
         scroll = Gtk.ScrolledWindow()
-        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        scroll.add(rows)
+        scroll.add(self.monitor_view)
         self.monitor.pack_start(scroll, True, True, 0)
-        for session in self.sessions:
-            if session.protocol in ('local', 'serial'):
-                continue
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=6)
-            check = Gtk.CheckButton(label=f'{session.name} · {session.host}:{session.port}')
-            check.set_active(session.monitoring)
-            check.connect('toggled', self.toggle_monitor, session)
-            box.pack_start(check, False, False, 0)
-            label = Gtk.Label(label=tr('Waiting…') if session.monitoring else tr('Not monitored'), xalign=0, wrap=True)
-            box.pack_start(label, False, False, 0)
-            rows.pack_start(box, False, False, 0)
-            self.monitor_rows[session.uid] = label
-        if not self.monitor_rows:
-            rows.pack_start(Gtk.Label(label=tr('Add a remote session first')), False, False, 0)
+        self.monitor_detail = Gtk.Label(label=tr('CPU and network rates appear after two samples. RX/TX are measured on the server.'),
+                                        xalign=0, wrap=True, selectable=True, max_width_chars=100)
+        self.monitor.pack_start(self.monitor_detail, False, False, 0)
+        self.monitor.pack_start(button('Authenticate / reconnect', self.monitor_authenticate), False, False, 0)
+        self.monitor_view.get_selection().connect('changed', self.monitor_selection)
         self.monitor.show_all()
 
-    def toggle_monitor(self, check, session):
+    def monitor_selection(self, selection):
+        model, it = selection.get_selected()
+        if it is not None:
+            self.monitor_detail.set_text(model[it][10] or tr('No connection errors'))
+
+    def monitor_toggled(self, renderer, path):
+        session = self.monitor_profiles[int(path)]
         old = session.monitoring
-        session.monitoring = check.get_active()
+        session.monitoring = not old
         try:
             self.persist()
         except (OSError, ValueError) as exc:
             session.monitoring = old
-            self.refresh_monitor()
             return self.error(exc)
+        self.monitor_rows[session.uid][0] = session.monitoring
         if not session.monitoring:
-            self.monitor_rows[session.uid].set_text(tr('Not monitored'))
+            self.monitor_rows[session.uid][3] = tr('Not monitored')
+            for column in (7, 8, 9, 11, 12, 13):
+                self.monitor_rows[session.uid][column] = '—'
+            for column in (4, 5, 6):
+                self.monitor_rows[session.uid][column] = 0
         self.tick()
+
+    def monitor_authenticate(self):
+        model, it = self.monitor_view.get_selection().get_selected()
+        if it is None:
+            return
+        session = self.monitor_profiles[model.get_path(it).get_indices()[0]]
+        if session.protocol != 'ssh':
+            return self.error(tr('Metrics require SSH'))
+        if not session.monitoring:
+            session.monitoring = True
+            try:
+                self.persist()
+            except Exception as exc:
+                session.monitoring = False
+                return self.error(exc)
+            self.monitor_rows[session.uid][0] = True
+        key = sampling_key(session)
+        previous = self.monitor_services.pop(key, None)
+        if previous:
+            previous.stop()
+        from .background import BackgroundSSH
+        try:
+            self.monitor_services[key] = BackgroundSSH(session, self.auth, interactive=True)
+            self.samples.pop(key, None)
+        except (OSError, ValueError) as exc:
+            self.error(exc)
 
     def tick(self):
         if self.closed:
@@ -464,11 +634,29 @@ class Window(Gtk.ApplicationWindow):
         active = self.terminals.get(active_page, {})
         needed = {sampling_key(s): s for s in self.sessions if s.monitoring and s.protocol not in ('local', 'serial')}
         connections = {}
+        selected = {sampling_key(s): s for s in self.sessions if s.monitoring and s.protocol == 'ssh'}
+        for key in list(self.monitor_services):
+            if key not in selected:
+                self.monitor_services.pop(key).stop()
+        for key, session in selected.items():
+            service = self.monitor_services.get(key)
+            auth_failed = service and any(reason in service.error.lower() for reason in ('permission denied', 'host key verification failed', 'remote host identification has changed'))
+            if service is None or (service.process.poll() is not None and not auth_failed and time.monotonic() - service.started >= 30):
+                if service:
+                    service.stop()
+                from .background import BackgroundSSH
+                try:
+                    service = BackgroundSSH(session, self.auth, interactive=False)
+                    self.monitor_services[key] = service
+                except (ValueError, OSError):
+                    continue
+            if service.ready:
+                connections[key] = service.connection
         for state in self.terminals.values():
             connection = state.get('connection')
             if connection and connection.ready:
                 state['browser'].connected()
-                connections[sampling_key(state['session'])] = connection
+                connections.setdefault(sampling_key(state['session']), connection)
                 if state is active:
                     needed[sampling_key(state['session'])] = state['session']
         # Prune state for removed/unselected resources; in-flight callbacks check identity.
@@ -494,16 +682,30 @@ class Window(Gtk.ApplicationWindow):
                         self.pending_samples.discard(future)
                         if not self.closed and self.samples.get(uid) is sample:
                             sample['busy'], sample['data'] = False, data
+                            sample['updated'] = time.strftime('%H:%M:%S')
                         return False
                     GLib.idle_add(update)
                 future.add_done_callback(finished)
             data = sample['data']
             if data and session.uid in self.monitor_rows and any(s.monitoring and sampling_key(s) == uid for s in self.sessions):
-                label = self.monitor_rows[session.uid]
-                label.set_text(tr('Reachable') + ' · ' + metric_text(data, tr) if data['available'] else tr('Unavailable'))
-                if data.get('error'):
-                    label.set_text(label.get_text() + ' · ' + tr('Metrics unavailable; connect via SSH or check server support'))
-                label.set_tooltip_text(data.get('error', ''))
+                row = self.monitor_rows[session.uid]
+                service = self.monitor_services.get(uid)
+                error = service.error if service and not service.ready else data.get('error', '')
+                row[3] = tr('Reachable') if data['available'] else tr('Unavailable')
+                row[14] = '#218739' if data['available'] else '#b52a2a'
+                if error and data['available']:
+                    auth_error = any(text in error.lower() for text in ('permission denied', 'host key', 'password', 'publickey'))
+                    row[3] = tr('SSH login required') if auth_error else tr('Metrics unavailable')
+                    row[14] = '#aa6900'
+                for name, column in [('cpu', 4), ('memory', 5), ('disk', 6)]:
+                    value = data.get(name)
+                    row[column] = int(value or 0)
+                    row[column + 7] = '—' if value is None else f'{value:.0f}%'
+                for name, column in [('download', 7), ('upload', 8)]:
+                    value = data.get(name)
+                    row[column] = '—' if value is None else f'{value / 1024:.1f} KiB/s'
+                row[9] = sample.get('updated', '—')
+                row[10] = error
         if active.get('connection'):
             session = active['session']
             data = self.samples.get(sampling_key(session), {}).get('data')
@@ -556,7 +758,9 @@ class Window(Gtk.ApplicationWindow):
         page = self.tabs.get_nth_page(self.tabs.get_current_page())
         state = self.terminals.get(page, {})
         if state.get('browser'):
-            state['browser'].show_all()
+            self.sidebar.show()
+            self.side_tabs.set_current_page(1)
+            self.file_stack.set_visible_child(state['browser'])
             state['browser'].connected()
             return
         session = self.selected()
@@ -610,6 +814,9 @@ class Window(Gtk.ApplicationWindow):
         self.closed = True
         GLib.source_remove(self.timer)
         self.pool.shutdown(wait=False, cancel_futures=True)
+        for service in list(self.monitor_services.values()) + list(self.tunnel_states.values()):
+            service.stop()
+        self.auth.close()
         for page in list(self.terminals):
             self.stop(page)
 

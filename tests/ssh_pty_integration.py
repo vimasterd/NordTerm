@@ -31,7 +31,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 UsePAM no
 AllowUsers {getpass.getuser()}
-Subsystem sftp internal-sftp
+Subsystem sftp {'/nonexistent/nordterm-sftp' if os.environ.get('NORDTERM_TEST_NO_SFTP') else 'internal-sftp'}
 ''')
     pub = (root/'host.pub').read_text().split()
     known = root/'known_hosts'

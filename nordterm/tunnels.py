@@ -4,7 +4,7 @@ import os
 import tempfile
 import uuid
 from gi.repository import Gtk
-from .core import Session
+from .core import Session, tunnel_endpoint
 from .i18n import tr
 
 
@@ -27,6 +27,8 @@ class TunnelManager(Gtk.Box):
         self.window = window
         self.path = window.store.root / 'tunnels.json'
         self.broken = False
+        self.checks = {}
+        self.checking = set()
         try:
             self.tunnels = json.loads(self.path.read_text()) if self.path.exists() else []
             if not isinstance(self.tunnels, list) or any(not isinstance(t, dict) or
@@ -37,6 +39,13 @@ class TunnelManager(Gtk.Box):
             self.tunnels = []
             self.broken = True
             window.error(exc)
+        for tunnel in self.tunnels:
+            try:
+                tunnel['bind'], tunnel['port'] = tunnel_endpoint(tunnel['bind'], tunnel['port'])
+                if tunnel['kind'] != 'D':
+                    tunnel['destination'], tunnel['destination_port'] = tunnel_endpoint(tunnel['destination'], tunnel['destination_port'])
+            except ValueError:
+                pass  # Validation on Start/Edit will report the original invalid value.
         # Runtime state belongs to the window and survives closing this manager tab.
         if not hasattr(window, 'tunnel_states'):
             window.tunnel_states = {}
@@ -55,11 +64,15 @@ class TunnelManager(Gtk.Box):
         self.pack_start(scroll, True, True, 0)
         bar = Gtk.Box(spacing=8)
         for label, cb in [('New tunnel', lambda: self.edit()), ('Edit', self.edit_selected),
-                          ('Start', self.start), ('Stop', self.stop), ('Delete', self.delete)]:
+                          ('Start', self.start), ('Check destination', self.check_destination), ('Stop', self.stop), ('Delete', self.delete)]:
             button = Gtk.Button(label=tr(label))
             button.connect('clicked', lambda _, cb=cb: cb())
             bar.pack_start(button, False, False, 0)
         self.pack_start(bar, False, False, 0)
+        self.details = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        self.details.set_max_width_chars(100)
+        self.pack_start(self.details, False, False, 0)
+        self.view.get_selection().connect('changed', lambda *_: self.update_states())
         self.refresh()
 
     def save(self):
@@ -83,14 +96,52 @@ class TunnelManager(Gtk.Box):
 
     def update_states(self):
         for row, tunnel in zip(self.model, self.tunnels):
-            page = self.window.tunnel_states.get(tunnel['id'])
-            state = self.window.terminals.get(page)
-            if state and state['pid']:
-                row[5] = tr('Running / authenticating — see terminal')
-            elif state and state['exit_code'] is not None:
-                row[5] = tr('Stopped') + f" ({state['exit_code']})"
-            else:
-                row[5] = tr('Stopped')
+            service = self.window.tunnel_states.get(tunnel['id'])
+            row[5] = service.status if service else tr('Stopped')
+        selected = self.selected()
+        service = self.window.tunnel_states.get(selected['id']) if selected else None
+        detail = self.checks.get(selected['id'], '') if selected else ''
+        if selected and selected['kind'] == 'L':
+            host = selected['bind']
+            if host in ('0.0.0.0', '*', ''):
+                host = '127.0.0.1'
+            elif host == '::':
+                host = '[::1]'
+            elif ':' in host:
+                host = '[' + host + ']'
+            detail = tr('Browser: http(s)://{host}:{port}/ + original panel path. Destination on SSH server: {destination}:{remote_port}.').format(
+                host=host, port=selected['port'], destination=selected['destination'], remote_port=selected['destination_port']) + '\n' + detail
+
+        if service and service.error:
+            detail += '\n' + service.status + '\n' + service.error
+        self.details.set_text(detail.strip() or tr('Select a tunnel and click Check destination to test the service behind it.'))
+
+    def check_destination(self):
+        from gi.repository import GLib
+        from .tunnel_check import check_destination
+        import threading
+        tunnel = self.selected()
+        service = self.window.tunnel_states.get(tunnel['id']) if tunnel else None
+        if not service or not service.ready:
+            return self.window.error(tr('Start the tunnel and wait for SSH login first'))
+        identity = tunnel['id']
+        if identity in self.checking:
+            return
+        self.checking.add(identity)
+        self.checks[identity] = tr('Checking destination…')
+        self.update_states()
+        def work():
+            try:
+                result = check_destination(service)
+            except Exception as exc:
+                result = tr('Destination check failed') + ': ' + str(exc)
+            def done():
+                self.checking.discard(identity)
+                self.checks[identity] = result
+                self.update_states()
+                return False
+            GLib.idle_add(done)
+        threading.Thread(target=work, daemon=True).start()
 
     def edit_selected(self):
         tunnel = self.selected()
@@ -101,10 +152,9 @@ class TunnelManager(Gtk.Box):
         sessions = [s for s in self.window.sessions if s.protocol == 'ssh']
         if not sessions:
             return self.window.error(tr('Add an SSH session first'))
-        if existing and self.window.tunnel_states.get(existing['id']) in self.window.terminals:
-            state = self.window.terminals[self.window.tunnel_states[existing['id']]]
-            if state['pid'] or state['exit_code'] is None:
-                return self.window.error(tr('Stop the tunnel before editing'))
+        service = self.window.tunnel_states.get(existing['id']) if existing else None
+        if service and not service.stopped and service.process.poll() is None:
+            return self.window.error(tr('Stop the tunnel before editing'))
         selected = self.window.selected()
         preferred = existing['session'] if existing else selected.uid if selected in sessions else sessions[0].uid
         sessions.sort(key=lambda s: s.uid != preferred)
@@ -116,7 +166,7 @@ class TunnelManager(Gtk.Box):
         data = self.window.form('SSH tunnel', {
             'Name': value.get('name', tr('Tunnel')), 'SSH server': tuple(choices), 'Type': tuple(kinds),
             'Listening address': value.get('bind', '127.0.0.1'), 'Listening port': value.get('port', '5901'),
-            'Destination address': value.get('destination', 'localhost'), 'Destination port': value.get('destination_port', '5901')})
+            'Destination address': value.get('destination', '127.0.0.1'), 'Destination port': value.get('destination_port', '5901')})
         if not data:
             return
         try:
@@ -125,9 +175,10 @@ class TunnelManager(Gtk.Box):
             session.tunnel(kind, data['Listening port'], data['Destination address'], data['Destination port'], data['Listening address'])
             if not data['Name'].strip():
                 raise ValueError('Session name is required')
+            bind, port = tunnel_endpoint(data['Listening address'], data['Listening port'])
+            destination, destination_port = tunnel_endpoint(data['Destination address'], data['Destination port']) if kind != 'D' else ('', 0)
             tunnel = dict(id=existing['id'] if existing else uuid.uuid4().hex, name=data['Name'],
-                          session=session.uid, kind=kind, bind=data['Listening address'], port=int(data['Listening port']),
-                          destination=data['Destination address'], destination_port=int(data['Destination port']) if kind != 'D' else 0)
+                          session=session.uid, kind=kind, bind=bind, port=port, destination=destination, destination_port=destination_port)
             original = self.tunnels[:]
             if existing:
                 self.tunnels[self.tunnels.index(existing)] = tunnel
@@ -145,33 +196,31 @@ class TunnelManager(Gtk.Box):
             self.window.error(tr(str(exc)))
 
     def start(self):
+        from .background import BackgroundSSH
         tunnel = self.selected()
         if not tunnel:
             return
-        page = self.window.tunnel_states.get(tunnel['id'])
-        state = self.window.terminals.get(page)
-        if state and (state['pid'] or state['exit_code'] is None):
-            self.window.tabs.set_current_page(self.window.tabs.page_num(page))
+        service = self.window.tunnel_states.get(tunnel['id'])
+        if service and not service.stopped and service.process.poll() is None:
             return
+        if service:
+            service.stop()
         session = next((s for s in self.window.sessions if s.uid == tunnel['session']), None)
         if not session:
             return self.window.error(tr('Session deleted'))
         try:
-            command = session.tunnel(tunnel['kind'], tunnel['port'], tunnel['destination'], tunnel['destination_port'], tunnel['bind'])
-            page = self.window.open_session(Session(name=tunnel['name']), command)
-            if page:
-                self.window.tunnel_states[tunnel['id']] = page
+            self.checks.pop(tunnel['id'], None)
+            self.window.tunnel_states[tunnel['id']] = BackgroundSSH(session, self.window.auth, interactive=True, tunnel=tunnel)
+            self.update_states()
         except (ValueError, OSError) as exc:
             self.window.error(tr(str(exc)))
 
     def stop(self):
         tunnel = self.selected()
         if tunnel:
-            page = self.window.tunnel_states.pop(tunnel['id'], None)
-            if page in self.window.terminals:
-                self.window.stop(page)
-                self.window.tabs.remove_page(self.window.tabs.page_num(page))
-                page.destroy()
+            service = self.window.tunnel_states.get(tunnel['id'])
+            if service:
+                service.stop()
             self.update_states()
 
     def delete(self):

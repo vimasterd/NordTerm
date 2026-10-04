@@ -46,6 +46,23 @@ assert window.session_menu(row, event)
 menus = [w for w in Gtk.Window.list_toplevels() if w.get_visible() and w is not window]
 # Persisted selection is exercised with a fake sampler to avoid external network traffic.
 calls = []
+from nordterm import background
+class FakeBackground:
+    def __init__(self, session, broker, interactive=False, tunnel=None):
+        import time
+        self.started = time.monotonic()
+        self.ready = False
+        self.stopped = False
+        self.error = ''
+        self.status = 'Connecting'
+        self.process = self
+        if tunnel:
+            opened.append((session, session.tunnel(tunnel['kind'], tunnel['port'], tunnel['destination'], tunnel['destination_port'], tunnel['bind'])))
+    def poll(self):
+        return None
+    def stop(self):
+        self.stopped = True
+background.BackgroundSSH = FakeBackground
 def sample(self, selected, connection=None):
     calls.append(selected.uid)
     return dict(available=True, cpu=12, memory=34, disk=56, download=1024, upload=2048, error='')

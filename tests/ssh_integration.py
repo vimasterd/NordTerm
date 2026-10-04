@@ -13,6 +13,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from nordterm.core import Session
 from nordterm.remote import Connection, SFTP
+from nordterm.sshfiles import SSHFiles, RemoteFiles
 from nordterm.monitoring import RemoteSampler
 
 def port():
@@ -108,6 +109,25 @@ Subsystem sftp internal-sftp
                     pass
                 else:
                     raise AssertionError('Must not overwrite existing files')
+        fallback = SSHFiles(connection)
+        tricky = str(root / 'SSH spaces ;$(false) Русский\n.txt')
+        fallback.upload(source, tricky)
+        directory, files = fallback.listdir(str(root))
+        assert any(row[0] == Path(tricky).name for row in files), files
+        fallback.download(tricky, root / 'ssh-downloaded.txt')
+        content, token = fallback.read(tricky)
+        assert content == source.read_bytes()
+        new_token = fallback.save(tricky, b'edited remotely', token)
+        assert Path(tricky).read_bytes() == b'edited remotely'
+        Path(tricky).write_bytes(b'external change')
+        try:
+            fallback.save(tricky, b'must not overwrite', new_token)
+        except OSError:
+            pass
+        else:
+            raise AssertionError('Remote editor overwrote a concurrent edit')
+        assert Path(tricky).read_bytes() == b'external change'
+        print('SSH fallback: list, upload/download, remote edit and conflict protection passed')
         sampler = RemoteSampler()
         first = sampler.sample(session, connection)
         assert first['available'] and first['memory'] is not None, first

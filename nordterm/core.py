@@ -10,6 +10,30 @@ import tempfile
 
 PROTOCOLS = ('local', 'ssh', 'sftp', 'ftp', 'telnet', 'rlogin', 'rsh', 'serial', 'rdp', 'vnc', 'xdmcp')
 
+def tunnel_endpoint(address, port):
+    """Accept a host, host:port or pasted web URL without treating IPv4:port as IPv6."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    address = address.strip()
+    if '://' in address:
+        parsed = urlsplit(address)
+        if parsed.scheme not in ('http', 'https') or parsed.username or parsed.password:
+            raise ValueError('Invalid destination')
+        address, port = parsed.hostname or '', parsed.port or (443 if parsed.scheme == 'https' else 80)
+    elif address.startswith('['):
+        parsed = urlsplit('//' + address)
+        address, port = parsed.hostname or '', parsed.port or port
+    elif address.count(':') == 1:
+        address, port = address.rsplit(':', 1)
+    if ':' in address:
+        ipaddress.IPv6Address(address)
+    elif not re.fullmatch(r'[a-zA-Z0-9_.-]+', address) or address.startswith('-'):
+        raise ValueError('Invalid destination')
+    if not 1 <= int(port) <= 65535:
+        raise ValueError('Invalid destination')
+    return address, int(port)
+
+
 @dataclass
 class Session:
     name: str = 'Local terminal'
@@ -22,6 +46,7 @@ class Session:
     x11: bool = False
     baud: int = 115200
     monitoring: bool = False
+    save_password: bool = False
     uid: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     def validate(self):
@@ -72,6 +97,9 @@ class Session:
     def tunnel(self, kind, bind_port, destination, destination_port, bind_address="127.0.0.1"):
         if self.protocol != 'ssh':
             raise ValueError('Select an SSH session for tunnels')
+        bind_address, bind_port = tunnel_endpoint(bind_address, bind_port)
+        if kind != 'D':
+            destination, destination_port = tunnel_endpoint(destination, destination_port)
         if kind not in ('L', 'R', 'D') or not 1 <= int(bind_port) <= 65535:
             raise ValueError('Invalid tunnel type or listening port')
         if kind != 'D':

@@ -106,3 +106,59 @@ RU.update({
     'Process exited: {code}': 'Процесс завершён: {code}',
     'Process terminated by signal {signal}': 'Процесс завершён сигналом {signal}',
 })
+
+RU.update({
+    'System password storage is unavailable': 'Системное хранилище паролей недоступно',
+    'Password was not saved': 'Пароль не сохранён', 'SSH authentication': 'Авторизация SSH',
+    'Continue': 'Продолжить', 'Type yes to trust this host key': 'Введите yes, чтобы доверять этому ключу сервера',
+    'Save password in system keyring': 'Сохранить пароль в системной связке ключей',
+    'Password (blank = keep saved)': 'Пароль (пусто = оставить сохранённый)', 'Enter a password to save': 'Введите пароль для сохранения',
+    'Destination refused connection: {host}:{port}': 'Назначение отклонило соединение: {host}:{port}',
+    'Connection failed': 'Не удалось подключиться', 'Running': 'Работает', 'Connecting…': 'Подключение…',
+    'Select a tunnel to see connection details': 'Выберите туннель для просмотра подробностей подключения',
+    'Hide sidebar': 'Скрыть панель', 'Sessions': 'Сессии', 'Connect to a server to browse files': 'Подключитесь к серверу для просмотра файлов',
+    'Parent folder': 'Родительская папка', 'View file': 'Просмотр файла', 'Edit file': 'Редактирование файла',
+    'File operation failed': 'Не удалось выполнить операцию с файлом', 'Save to server': 'Сохранить на сервер', 'Saving…': 'Сохранение…',
+    'File changed on server; reopen before saving': 'Файл изменился на сервере. Откройте его заново перед сохранением',
+    'Selected resources are monitored in the background, even with all terminal tabs closed.':
+        'Отмеченные ресурсы отслеживаются в фоне, даже когда все терминальные вкладки закрыты.',
+    'Monitor': 'Опрос', 'Resource': 'Ресурс', 'Availability': 'Доступность', 'Updated': 'Обновлено',
+    'CPU and network rates appear after two samples. RX/TX are measured on the server.':
+        'CPU и скорости появляются после двух замеров. Приём и отдача измеряются на сервере.',
+    'Authenticate / reconnect': 'Авторизация / переподключение', 'No connection errors': 'Ошибок подключения нет',
+    'SSH login required': 'Нужен вход SSH', 'Metrics require SSH': 'Для метрик требуется SSH',
+})
+
+RU.update({'↓ Receive': '↓ Приём', '↑ Send': '↑ Отдача', 'Metrics unavailable': 'Метрики недоступны'})
+
+RU.update({'Binary files cannot be edited': 'Двоичный файл нельзя открыть в текстовом редакторе'})
+
+RU.update({
+    'Settings': 'Настройки', 'Password storage': 'Хранение паролей', 'System keyring': 'Системная связка ключей',
+    'Encrypted vault with master password': 'Зашифрованное хранилище с мастер-паролем',
+    'Save password': 'Сохранить пароль', 'Master password': 'Мастер-пароль',
+    'Repeat master password': 'Повторите мастер-пароль', 'Create master password': 'Создать мастер-пароль',
+    'Unlock password vault': 'Открыть хранилище паролей', 'Password vault is locked': 'Хранилище паролей закрыто',
+    'Wrong master password or damaged vault': 'Неверный мастер-пароль или повреждённое хранилище',
+    'Passwords must match and contain at least 10 characters': 'Пароли должны совпадать и содержать не менее 10 символов',
+    'Master password protects saved passwords on this computer. It cannot be recovered.':
+        'Мастер-пароль защищает сохранённые пароли на этом компьютере. Восстановить его нельзя.',
+    'Existing passwords stay in their original storage. Re-save session passwords after switching. Unlock the master vault once per application launch.':
+        'Прежние пароли остаются в исходном хранилище. После переключения сохраните пароли сессий заново. Мастер-пароль вводится один раз за запуск программы.',
+    'Back': 'Назад', 'Check destination': 'Проверить назначение', 'Checking destination…': 'Проверка назначения…',
+    'Destination check failed': 'Не удалось проверить назначение',
+    'Start the tunnel and wait for SSH login first': 'Сначала запустите туннель и дождитесь входа по SSH',
+    'Select a tunnel and click Check destination to test the service behind it.':
+        'Выберите туннель и нажмите «Проверить назначение», чтобы проверить доступность службы за ним.',
+    'Destination accepts TCP connections': 'Назначение принимает TCP-соединения',
+    'Destination is unavailable': 'Назначение недоступно',
+    'Keep the original HTTP/HTTPS scheme and panel path in your browser.':
+        'В браузере сохраните исходный протокол HTTP/HTTPS и путь к панели.',
+    'The address is resolved on the SSH server. Check the panel port, IPv4/IPv6 binding and Docker port publishing. NordTerm does not change server settings.':
+        'Адрес проверяется на SSH-сервере. Проверьте порт панели, адрес привязки IPv4/IPv6 и проброс порта Docker. NordTerm не меняет настройки сервера.',
+    'SOCKS destinations are chosen by the client application.': 'Назначение SOCKS выбирает клиентское приложение.',
+})
+
+RU.update({'SSH connected': 'SSH подключён',
+    'Browser: http(s)://{host}:{port}/ + original panel path. Destination on SSH server: {destination}:{remote_port}.':
+        'Браузер: http(s)://{host}:{port}/ + прежний путь панели. Назначение на SSH-сервере: {destination}:{remote_port}.'})

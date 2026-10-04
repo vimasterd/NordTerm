@@ -60,6 +60,8 @@ class RemoteTests(unittest.TestCase):
         self.assertIn('[::1]:8080:localhost:80', session.tunnel('R', 8080, 'localhost', 80, '::1'))
         self.assertIn('127.0.0.1:8080:[::1]:80', session.tunnel('L', 8080, '::1', 80))
         self.assertIn('127.0.0.1:1080', session.tunnel('D', 1080, '', 0))
+        self.assertIn('127.0.0.1:8080:127.0.0.1:21968', session.tunnel('L', 8080, '127.0.0.1:21968', 5901))
+        self.assertIn('127.0.0.1:8080:127.0.0.1:21968', session.tunnel('L', 8080, 'https://127.0.0.1:21968/panel', 5901))
         for bind in ('-x', 'host; touch /tmp/bad', ''):
             with self.assertRaises(ValueError):
                 session.tunnel('L', 8080, 'localhost', 80, bind)

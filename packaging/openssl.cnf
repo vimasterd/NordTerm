@@ -1,0 +1,12 @@
+# Private configuration for the bundled OpenSSL used by the password vault.
+# Host SSH receives its own environment and uses the operating system policy.
+openssl_conf = nordterm_init
+
+[nordterm_init]
+providers = nordterm_providers
+
+[nordterm_providers]
+default = default_provider
+
+[default_provider]
+activate = 1

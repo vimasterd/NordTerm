@@ -3,6 +3,7 @@ script:
   - mkdir -p AppDir/usr/share/nordterm AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/scalable/apps
   - cp -r nordterm AppDir/usr/share/nordterm/
   - cp packaging/appimage-launcher.py AppDir/usr/share/nordterm/launch.py
+  - cp packaging/openssl.cnf AppDir/usr/share/nordterm/openssl.cnf
   - cp packaging/io.github.vimasterd.NordTerm.desktop AppDir/usr/share/applications/
   - cp packaging/io.github.vimasterd.NordTerm.svg AppDir/usr/share/icons/hicolor/scalable/apps/
 AppDir:
@@ -11,7 +12,7 @@ AppDir:
     id: io.github.vimasterd.NordTerm
     name: NordTerm
     icon: io.github.vimasterd.NordTerm
-    version: 0.2.0
+    version: 0.4.0
     exec: usr/bin/python3
     exec_args: '$APPDIR/usr/share/nordterm/launch.py $@'
   apt:
@@ -23,6 +24,9 @@ AppDir:
     include:
       - python3
       - python3-gi
+      - python3-cryptography
+      - gir1.2-gtksource-4
+      - gir1.2-secret-1
       - gir1.2-gtk-3.0
       - gir1.2-vte-2.91
       - bash
@@ -36,6 +40,9 @@ AppDir:
     env:
       PYTHONPATH: '$APPDIR/usr/share/nordterm:$APPDIR/usr/lib/python3/dist-packages'
       PYTHONHOME: '$APPDIR/usr'
+      OPENSSL_CONF: '$APPDIR/usr/share/nordterm/openssl.cnf'
+      OPENSSL_MODULES: '$APPDIR/usr/lib/x86_64-linux-gnu/ossl-modules'
+      OPENSSL_ENGINES: '$APPDIR/usr/lib/x86_64-linux-gnu/engines-3'
       GTK_MODULES: ''
       GI_TYPELIB_PATH: '$APPDIR/usr/lib/x86_64-linux-gnu/girepository-1.0'
 AppImage:

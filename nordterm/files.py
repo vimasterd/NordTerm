@@ -1,7 +1,15 @@
 """Asynchronous GIO local/SFTP file browser and remote text editor."""
 from .i18n import tr
+from .editor import source_view
 import threading
-from gi.repository import Gtk, Gio, GLib
+from gi.repository import Gtk, Gio, GLib, Pango
+
+def file_icon(name, folder):
+    if folder:
+        return Gio.ThemedIcon.new('folder')
+    kind, _ = Gio.content_type_guess(name, None)
+    return Gio.content_type_get_icon(kind)
+
 
 ATTRS = 'standard::name,standard::type,standard::size'
 
@@ -15,16 +23,24 @@ class Browser(Gtk.Box):
         self.location.connect('activate', lambda _: self.load(self.location.get_text()))
         bar = Gtk.Box(spacing=5)
         bar.pack_start(self.location, True, True, 0)
-        for label, callback in [('↑', self.up), ('Refresh', lambda: self.load(self.location.get_text())),
+        for label, callback in [('←', self.back), ('↑', self.up), ('Refresh', lambda: self.load(self.location.get_text())),
                                 ('Upload', self.upload), ('Download', self.download)]:
             b = Gtk.Button(label=tr(label))
             b.connect('clicked', lambda _, cb=callback: cb())
             bar.pack_start(b, False, False, 0)
         self.pack_start(bar, False, False, 0)
-        self.model = Gtk.ListStore(str, str, bool, str)
+        self.model = Gtk.ListStore(str, str, bool, str, Gio.Icon)
         self.view = Gtk.TreeView(model=self.model)
         for index, title in enumerate(('Name', 'Size')):
-            self.view.append_column(Gtk.TreeViewColumn(tr(title), Gtk.CellRendererText(), text=index))
+            column = Gtk.TreeViewColumn(tr(title))
+            if index == 0:
+                icon = Gtk.CellRendererPixbuf()
+                column.pack_start(icon, False)
+                column.add_attribute(icon, 'gicon', 4)
+            cell = Gtk.CellRendererText()
+            column.pack_start(cell, True)
+            column.add_attribute(cell, 'text', index)
+            self.view.append_column(column)
         self.view.connect('row-activated', self.activate)
         scroll = Gtk.ScrolledWindow()
         scroll.add(self.view)
@@ -33,9 +49,15 @@ class Browser(Gtk.Box):
         self.pack_start(self.status, False, False, 0)
         self.current = Gio.File.new_for_uri(uri)
         self.generation = 0
+        self.history = []
+        self.previous_uri = None
         self.load(uri)
 
-    def load(self, uri, mounted=False):
+    def back(self):
+        if self.history:
+            self.load(self.history[-1], backwards=True)
+
+    def load(self, uri, mounted=False, backwards=False):
         self.generation += 1
         generation = self.generation
         self.current = Gio.File.new_for_uri(uri)
@@ -54,13 +76,18 @@ class Browser(Gtk.Box):
                         try:
                             source.mount_enclosing_volume_finish(res)
                             if not self.cancel.is_cancelled():
-                                self.load(uri, True)
+                                self.load(uri, True, backwards)
                         except GLib.Error as err:
                             self.status.set_text(str(err))
                     file.mount_enclosing_volume(Gio.MountMountFlags.NONE, operation, self.cancel, mount_finished)
                 else:
                     self.status.set_text(str(exc))
                 return
+            if backwards and self.history:
+                self.history.pop()
+            elif self.previous_uri and self.previous_uri != uri:
+                self.history.append(self.previous_uri)
+            self.previous_uri = uri
             def batch(source, result):
                 try:
                     items = source.next_files_finish(result)
@@ -72,7 +99,7 @@ class Browser(Gtk.Box):
                     for info in items:
                         folder = info.get_file_type() == Gio.FileType.DIRECTORY
                         child = file.get_child(info.get_name())
-                        self.model.append([info.get_name(), tr('Folder') if folder else f'{info.get_size():,} B', folder, child.get_uri()])
+                        self.model.append([info.get_name(), tr('Folder') if folder else f'{info.get_size():,} B', folder, child.get_uri(), file_icon(info.get_name(), folder)])
                     source.next_files_async(100, GLib.PRIORITY_DEFAULT, self.cancel, batch)
                 except GLib.Error as exc:
                     if not self.cancel.is_cancelled():
@@ -154,7 +181,7 @@ def open_editor(window, file):
         if window.closed:
             return
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        view = Gtk.TextView(monospace=True)
+        view = source_view(source.get_basename())
         buf = view.get_buffer()
         buf.set_text(text)
         buf.set_modified(False)
@@ -194,6 +221,9 @@ class RemoteBrowser(Gtk.Box):
         self.window, self.connection = window, connection
         self.closed, self.busy = False, False
         self.current = '.'
+        self.history = []
+        from .sshfiles import RemoteFiles
+        self.backend = RemoteFiles(connection)
         self.connect('destroy', self.destroyed)
         self.pack_start(Gtk.Label(label=tr('Server files'), xalign=0), False, False, 0)
         self.location = Gtk.Entry(text=tr('.'), width_chars=22)
@@ -201,27 +231,41 @@ class RemoteBrowser(Gtk.Box):
         self.pack_start(self.location, False, False, 0)
         bar = Gtk.Box(spacing=4)
         import posixpath
-        for label, callback in [('↑', lambda: self.load(posixpath.dirname(self.current))),
-                                ('Refresh', lambda: self.load(self.current)),
-                                ('Upload', self.upload), ('Download', self.download)]:
-            widget = Gtk.Button(label=tr(label))
+        for label, tooltip, callback in [('←', 'Back', self.back), ('↑', 'Parent folder', lambda: self.load(posixpath.dirname(self.current))),
+                                         ('⟳', 'Refresh', lambda: self.load(self.current)),
+                                         ('⇧', 'Upload', self.upload), ('⇩', 'Download', self.download),
+                                         ('◉', 'View file', lambda: self.edit_file(True)), ('✎', 'Edit file', self.edit_file)]:
+            widget = Gtk.Button(label=label)
+            widget.get_style_context().add_class('nordterm-file-action')
+            widget.set_tooltip_text(tr(tooltip))
             widget.connect('clicked', lambda _, cb=callback: cb())
             bar.pack_start(widget, False, False, 0)
         self.pack_start(bar, False, False, 0)
-        self.model = Gtk.ListStore(str, str, bool, str)
+        self.model = Gtk.ListStore(str, str, bool, str, Gio.Icon)
         self.view = Gtk.TreeView(model=self.model)
         for index, title in enumerate(('Name', 'Size')):
             renderer = Gtk.CellRendererText()
-            column = Gtk.TreeViewColumn(tr(title), renderer, text=index)
+            column = Gtk.TreeViewColumn(tr(title))
+            if index == 0:
+                icon = Gtk.CellRendererPixbuf()
+                column.pack_start(icon, False)
+                column.add_attribute(icon, 'gicon', 4)
+            column.pack_start(renderer, True)
+            column.add_attribute(renderer, 'text', index)
+            if index == 0:
+                renderer.set_property('ellipsize', Pango.EllipsizeMode.END)
+                column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
+                column.set_fixed_width(140)
+                column.set_expand(True)
             column.set_resizable(True)
             self.view.append_column(column)
         self.view.connect('row-activated', self.activate)
         scroll = Gtk.ScrolledWindow()
-        scroll.set_min_content_width(280)
+        scroll.set_min_content_width(160)
         scroll.add(self.view)
         self.pack_start(scroll, True, True, 0)
         self.status = Gtk.Label(label=tr('Waiting for SSH login…'), xalign=0, wrap=True)
-        self.status.set_max_width_chars(36)
+        self.status.set_max_width_chars(28)
         self.pack_start(self.status, False, False, 0)
         self.started = False
 
@@ -233,7 +277,7 @@ class RemoteBrowser(Gtk.Box):
             self.started = True
             self.load('.')
 
-    def work(self, operation, done):
+    def work(self, operation, done, editor=False):
         from .remote import SFTP
         from .i18n import tr
         if self.busy:
@@ -245,7 +289,9 @@ class RemoteBrowser(Gtk.Box):
         self.status.set_text(tr('Working…'))
         def run():
             try:
-                with SFTP(self.connection, lambda: self.closed) as sftp:
+                from .sshfiles import SSHFiles
+                transport = SSHFiles(self.connection, lambda: self.closed) if editor else self.backend.open(lambda: self.closed)
+                with transport as sftp:
                     result, error = operation(sftp), None
             except Exception as exc:
                 result, error = None, str(exc)
@@ -253,22 +299,32 @@ class RemoteBrowser(Gtk.Box):
                 self.busy = False
                 if not self.closed:
                     if error:
-                        self.status.set_text(tr('SFTP unavailable or operation failed') + ': ' + error)
+                        self.status.set_text(tr('File operation failed') + ': ' + error)
+                        self.status.set_tooltip_text(error)
                     else:
                         done(result)
                 return False
             GLib.idle_add(finish)
         threading.Thread(target=run, daemon=True).start()
 
-    def load(self, path):
+    def back(self):
+        if self.history and not self.busy:
+            self.load(self.history[-1], backwards=True)
+
+    def load(self, path, backwards=False):
         from .i18n import tr
         def loaded(result):
-            self.current, rows = result
+            current, rows = result
+            if backwards:
+                self.history.pop()
+            elif current != self.current and self.current != '.':
+                self.history.append(self.current)
+            self.current = current
             self.location.set_text(self.current)
             self.model.clear()
             for name, size, folder, remote in rows:
-                self.model.append([name.encode('utf-8', 'replace').decode(), tr('Folder') if folder else f'{size:,} B', folder, remote])
-            self.status.set_text(tr('{count} items').format(count=len(rows)))
+                self.model.append([name.encode('utf-8', 'replace').decode(), tr('Folder') if folder else f'{size:,} B', folder, remote, file_icon(name, folder)])
+            self.status.set_text(tr('{count} items').format(count=len(rows)) + (' · SSH' if self.backend.fallback else ' · SFTP'))
         self.work(lambda sftp: sftp.listdir(path), loaded)
 
     def activate(self, _, path, column):
@@ -276,7 +332,15 @@ class RemoteBrowser(Gtk.Box):
         if row[2]:
             self.load(row[3])
         else:
-            self.download()
+            self.edit_file()
+
+    def edit_file(self, readonly=False):
+        model, it = self.view.get_selection().get_selected()
+        if it is None or model[it][2]:
+            return
+        remote = model[it][3]
+        self.work(lambda files: files.read(remote),
+                  lambda result: remote_editor(self.window, self.connection, remote, result, readonly), editor=True)
 
     def upload(self):
         from .i18n import tr
@@ -308,3 +372,55 @@ class RemoteBrowser(Gtk.Box):
             self.work(lambda sftp: sftp.download(remote, destination),
                       lambda _: self.status.set_text(tr('Downloaded') + ': ' + destination))
         dialog.destroy()
+
+
+def remote_editor(window, connection, path, result, readonly=False):
+    from .sshfiles import SSHFiles
+    from .i18n import tr
+    import posixpath
+    content, digest = result
+    page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+    view = source_view(path, readonly)
+    buffer = view.get_buffer()
+    buffer.set_text(content.decode('utf-8'))
+    buffer.set_modified(False)
+    window.editors[page] = buffer
+    state = {'digest': digest, 'closed': False}
+    page.connect('destroy', lambda *_: state.update(closed=True))
+    bar = Gtk.Box(spacing=8, margin=6)
+    save = Gtk.Button(label=tr('Save to server'))
+    save.set_sensitive(not readonly)
+    status = Gtk.Label(label=path, xalign=0, selectable=True)
+    def write(_):
+        data = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True).encode()
+        save.set_sensitive(False)
+        view.set_editable(False)
+        status.set_text(tr('Saving…'))
+        def work():
+            try:
+                new_digest, error = SSHFiles(connection).save(path, data, state['digest']), None
+            except Exception as exc:
+                new_digest, error = None, str(exc)
+            def done():
+                if state['closed'] or window.closed:
+                    return False
+                if error:
+                    status.set_text(tr(error))
+                else:
+                    state['digest'] = new_digest
+                    buffer.set_modified(False)
+                    status.set_text(tr('Saved') + ' · ' + path)
+                save.set_sensitive(True)
+                view.set_editable(True)
+                return False
+            GLib.idle_add(done)
+        threading.Thread(target=work, daemon=True).start()
+    save.connect('clicked', write)
+    bar.pack_start(save, False, False, 0)
+    bar.pack_start(status, True, True, 0)
+    page.pack_start(bar, False, False, 0)
+    scroll = Gtk.ScrolledWindow()
+    scroll.add(view)
+    page.pack_start(scroll, True, True, 0)
+    window.add_tab(page, (tr('View file') if readonly else tr('Edit file')) + ' · ' + posixpath.basename(path))
+    return page

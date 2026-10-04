@@ -32,7 +32,8 @@ class CoreTests(unittest.TestCase):
             store.save(items)
             self.assertEqual(store.load(), items)
             self.assertEqual(store.path.stat().st_mode & 0o777, 0o600)
-            self.assertNotIn('password', store.path.read_text())
+            self.assertNotIn('"password":', store.path.read_text())
+            self.assertIs(store.load()[0].save_password, False)
 
     def test_invalid_save_preserves_original(self):
         with tempfile.TemporaryDirectory() as tmp:

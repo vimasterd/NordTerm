@@ -7,7 +7,9 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91 xvfb
+      - run: sudo apt-get update && sudo apt-get install -y python3-cryptography gir1.2-gtksource-4 python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91 xvfb xdotool
       - run: python3 -m unittest discover -s tests -v
       - run: xvfb-run -a python3 tests/gui_smoke.py
       - run: xvfb-run -a python3 tests/gui_features.py
+      - run: xvfb-run -a -s "-screen 0 1440x900x24" python3 tests/gui_mouse.py
+      - run: xvfb-run -a python3 tests/gui_editor_vault.py
