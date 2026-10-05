@@ -98,7 +98,7 @@ class Session:
         if self.protocol == 'ftp':
             return ['ftp', self.host, str(self.port)]
         if self.protocol == 'telnet':
-            return ['telnet', self.host, str(self.port)]
+            return ['/usr/bin/python3', str(Path(__file__).with_name('telnet_client.py')), self.host, str(self.port)]
         if self.protocol in ('rlogin', 'rsh'):
             return [self.protocol, *(['-l', self.user] if self.user else []), self.host]
         if self.protocol == 'serial':

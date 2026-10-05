@@ -17,3 +17,6 @@ jobs:
       - run: xvfb-run -a -s "-screen 0 1440x900x24" python3 tests/gui_settings.py
       - run: xvfb-run -a -s "-screen 0 1440x900x24" python3 tests/gui_session_form.py
       - run: xvfb-run -a python3 tests/gui_serial.py
+      - run: xvfb-run -a python3 tests/gui_validation_drag.py
+      - run: xvfb-run -a -s "-screen 0 1440x900x24" python3 tests/gui_drag_mouse.py
+      - run: xvfb-run -a python3 tests/gui_telnet.py

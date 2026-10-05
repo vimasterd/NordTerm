@@ -177,6 +177,7 @@ RU.update({
 })
 
 RU.update({
+    'This field is required': 'Заполните это поле',
     'Coming later': 'Позже', 'This protocol is planned for a future version': 'Этот протокол запланирован для будущей версии',
     'Host': 'Адрес сервера', 'Port': 'Порт', 'Serial device': 'Последовательный порт', 'Choose device': 'Выбрать порт',
     'Baud rate': 'Скорость, бод', 'Data bits': 'Биты данных', 'Stop bits': 'Стоп-биты', 'Parity': 'Чётность',

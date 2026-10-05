@@ -93,6 +93,8 @@ class Window(Gtk.ApplicationWindow):
         sidebar.pack_start(search, False, False, 0)
         self.session_list = Gtk.ListBox()
         self.session_list.set_activate_on_single_click(False)
+        from .session_drag import configure_list
+        configure_list(self)
         self.session_gesture = Gtk.GestureMultiPress.new(self.session_list)
         self.session_gesture.set_button(3)
         self.session_gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -188,9 +190,41 @@ class Window(Gtk.ApplicationWindow):
         if title in ('New session', 'Edit session'):
             from .session_form import configure_session_form
             configure_session_form(dialog, grid, widgets, labels)
+        from .form_validation import errors as field_errors
+        hints = {}
+        css = Gtk.CssProvider()
+        css.load_from_data(b'.invalid-field { border: 1px solid #e06c75; } .field-error { color: #e06c75; }')
+        for index, key in enumerate(widgets):
+            hint = Gtk.Label(xalign=0, wrap=True, max_width_chars=35)
+            hint.get_style_context().add_class('field-error')
+            hint.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            widgets[key].get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            grid.attach(hint, 2, index, 1, 1)
+            hints[key] = hint
+        def clear_hint(key):
+            widgets[key].get_style_context().remove_class('invalid-field')
+            hints[key].hide()
+        for key, widget in widgets.items():
+            if isinstance(widget, (Gtk.Entry, ChoiceButton)):
+                widget.connect('changed', lambda _, key=key: clear_hint(key))
+        if 'Protocol' in widgets:
+            widgets['Protocol'].connect('changed', lambda *_: [clear_hint(key) for key in widgets])
         result = None
-        if dialog.run() == Gtk.ResponseType.OK:
-            result = {k: w.get_active_id() if isinstance(w, ChoiceButton) else w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_text() for k, w in widgets.items()}
+        while dialog.run() == Gtk.ResponseType.OK:
+            data = {k: w.get_active_id() if isinstance(w, ChoiceButton) else w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_text() for k, w in widgets.items()}
+            invalid = field_errors(title, data)
+            for key, widget in widgets.items():
+                style = widget.get_style_context()
+                style.remove_class('invalid-field')
+                hints[key].hide()
+                if key in invalid:
+                    style.add_class('invalid-field')
+                    hints[key].set_text(tr(invalid[key]))
+                    hints[key].show()
+            if not invalid:
+                result = data
+                break
+            widgets[next(iter(invalid))].grab_focus()
         dialog.destroy()
         return result
 
@@ -198,7 +232,10 @@ class Window(Gtk.ApplicationWindow):
         row = self.session_list.get_selected_row()
         return row.session if row else None
 
-    def refresh(self, query=''):
+    def refresh(self, query=None):
+        if query is not None:
+            self.session_query = query
+        query = getattr(self, 'session_query', '')
         for child in self.session_list.get_children():
             self.session_list.remove(child)
         for session in self.sessions:
@@ -522,11 +559,11 @@ class Window(Gtk.ApplicationWindow):
     def open_session(self, session, command=None):
         if session.protocol not in ENABLED_PROTOCOLS:
             return self.error(tr('This protocol is planned for a future version'))
-        if session.protocol == 'serial' and command is None:
+        if session.protocol in ('serial', 'telnet') and command is None:
             from .serial_support import helper_path
             try:
                 command = session.command()
-                command[1] = helper_path()
+                command[1] = helper_path(session.protocol + '_client.py')
             except (ValueError, OSError) as exc:
                 return self.error(tr(str(exc)))
         connection = None

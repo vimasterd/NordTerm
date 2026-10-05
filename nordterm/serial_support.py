@@ -25,8 +25,8 @@ def devices():
     return json.loads(result.stdout)
 
 
-def helper_path():
-    source = Path(__file__).with_name('serial_client.py').read_bytes()
+def helper_path(module="serial_client.py"):
+    source = Path(__file__).with_name(module).read_bytes()
     root = Path.home() / '.cache/nordterm/serial'
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     destination = root / ('client-' + hashlib.sha256(source).hexdigest()[:16] + '.py')
