@@ -26,7 +26,7 @@ class TelnetTests(unittest.TestCase):
                 connection.settimeout(5)
                 connection.sendall(b'\xff\xfb\x01login: ')
                 data=b''
-                while b'admin\r\n' not in data:
+                while b'admin\r\n' not in data or b'\xff\xfd\x01' not in data:
                     data+=connection.recv(1024)
                 received.append(data)
                 connection.sendall(b'WELCOME\r\n')
