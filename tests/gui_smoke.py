@@ -16,8 +16,8 @@ original_form, original_error = window.form, window.error
 form_errors = []
 def invalid_local_form(title, fields):
     assert fields['Protocol'][0] == 'ssh'
-    return {'Name': 'Remote', 'Protocol': 'local', 'Host / device': 'example.org',
-            'User': 'alice', 'Port (0 = default)': '0', 'Identity file': '',
+    return {'Name': 'Remote', 'Protocol': 'rdp', 'Host / device': 'example.org',
+            'User': 'alice', 'Port': '22', 'Identity file': '',
             'SSH gateway': '', 'X11 forwarding': 'No'}
 window.form = invalid_local_form
 window.error = lambda message: form_errors.append(str(message))

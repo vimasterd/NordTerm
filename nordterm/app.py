@@ -12,7 +12,8 @@ import gi
 gi.require_version('Gtk', '3.0')
 gi.require_version('Vte', '2.91')
 from gi.repository import Gtk, Gdk, Gio, GLib, Pango, Vte
-from .core import Session, Store, PROTOCOLS
+from .core import Session, Store, PROTOCOLS, ENABLED_PROTOCOLS
+from .widgets import ChoiceButton
 from .launch import prepare_launch, exit_description
 from .i18n import tr, configure
 from .remote import Connection
@@ -70,10 +71,10 @@ class Window(Gtk.ApplicationWindow):
         toolbar.set_border_width(8)
         for label, callback in [('＋ Session', self.new_session), ('⌘ Terminal', lambda: self.open_session(Session())),
                                 ('▥ Monitoring', self.open_monitor), ('⇄ Tunnels', self.new_tunnel),
-                                ('Files', self.files), ('☰', self.toggle_sidebar), ('Editor', self.editor), ('Multi-exec', self.broadcast),
+                                ('☰', self.toggle_sidebar), ('Editor', self.editor), ('Multi-exec', self.broadcast),
                                 ('Macro', self.macro), ('Tools', self.tools), ('Settings', self.settings)]:
             toolbar.pack_start(button(label, callback), False, False, 0)
-        language = Gtk.ComboBoxText()
+        language = ChoiceButton()
         language.append('en', 'English')
         language.append('ru', 'Русский')
         from . import i18n
@@ -146,9 +147,10 @@ class Window(Gtk.ApplicationWindow):
             labels[key] = Gtk.Label(label=tr(key), xalign=0)
             grid.attach(labels[key], 0, index, 1, 1)
             if isinstance(value, tuple):
-                entry = Gtk.ComboBoxText()
+                entry = ChoiceButton()
                 for item in value:
-                    entry.append(item, tr(item))
+                    enabled = key != 'Protocol' or item in ENABLED_PROTOCOLS
+                    entry.append(item, tr(item) if enabled else item.upper() + ' · ' + tr('Coming later'), enabled)
                 entry.set_active(0)
             elif isinstance(value, bool):
                 entry = Gtk.CheckButton()
@@ -183,9 +185,12 @@ class Window(Gtk.ApplicationWindow):
             widgets['Type'].connect('changed', tunnel_kind)
             tunnel_kind(None)
         dialog.show_all()
+        if title in ('New session', 'Edit session'):
+            from .session_form import configure_session_form
+            configure_session_form(dialog, grid, widgets, labels)
         result = None
         if dialog.run() == Gtk.ResponseType.OK:
-            result = {k: w.get_active_id() if isinstance(w, Gtk.ComboBoxText) else w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_text() for k, w in widgets.items()}
+            result = {k: w.get_active_id() if isinstance(w, ChoiceButton) else w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_text() for k, w in widgets.items()}
         dialog.destroy()
         return result
 
@@ -240,24 +245,81 @@ class Window(Gtk.ApplicationWindow):
         box = dialog.get_content_area()
         box.set_border_width(16)
         box.pack_start(Gtk.Label(label=tr('Password storage'), xalign=0), False, False, 6)
-        storage = Gtk.ComboBoxText()
+        storage = ChoiceButton()
         storage.append('keyring', tr('System keyring'))
         storage.append('master', tr('Encrypted vault with master password'))
         storage.set_active_id(self.auth.vault.backend)
         box.pack_start(storage, False, False, 6)
-        box.pack_start(Gtk.Label(label=tr('Existing passwords stay in their original storage. Re-save session passwords after switching. Unlock the master vault once per application launch.'),
+        remember = Gtk.CheckButton(label=tr('Unlock automatically on this computer'))
+        remember.set_active(self.auth.vault.remember_unlock)
+        box.pack_start(remember, False, False, 8)
+        box.pack_start(Gtk.Label(label=tr('The local unlock key is protected by your Linux account. A copied vault still needs its master password.'),
+                                 wrap=True, max_width_chars=60), False, False, 8)
+        change = button('Change master password', self.change_master_password)
+        change.set_sensitive(self.auth.vault.master.path.exists())
+        box.pack_start(change, False, False, 4)
+        box.pack_start(Gtk.Label(label=tr('Existing passwords stay in their original storage. Re-save session passwords after switching.'),
                                  wrap=True, max_width_chars=60), False, False, 8)
         dialog.show_all()
         if dialog.run() == Gtk.ResponseType.OK:
             try:
                 values = settings(self.store.root)
                 values['password_storage'] = storage.get_active_id()
+                values['remember_master'] = remember.get_active()
                 atomic_json(self.store.root / 'settings.json', values)
                 self.auth.vault.backend = values['password_storage']
+                self.auth.vault.remember_unlock = values['remember_master']
+                if not values['remember_master']:
+                    self.auth.vault.local_unlock.forget()
+                elif self.auth.vault.master.key is not None:
+                    self.auth.vault.local_unlock.remember(self.auth.vault.master)
                 self.auth.passwords.clear()
+                for service in self.monitor_services.values():
+                    service.stop()
+                self.monitor_services.clear()
+                self.samples.clear()
             except (ValueError, OSError) as exc:
                 self.error(exc)
         dialog.destroy()
+
+    def change_master_password(self):
+        dialog = Gtk.Dialog(title=tr('Change master password'), transient_for=self, modal=True)
+        dialog.add_buttons(tr('Cancel'), Gtk.ResponseType.CANCEL, tr('Save'), Gtk.ResponseType.OK)
+        box = dialog.get_content_area()
+        box.set_border_width(16)
+        entries = []
+        for label in ('Current master password', 'New master password', 'Repeat master password'):
+            entry = Gtk.Entry(visibility=False, placeholder_text=tr(label), width_chars=36)
+            entries.append(entry)
+            box.pack_start(entry, False, False, 5)
+        dialog.show_all()
+        result = dialog.run()
+        values = [entry.get_text() for entry in entries]
+        for entry in entries:
+            entry.set_text('')
+        dialog.destroy()
+        if result != Gtk.ResponseType.OK:
+            return
+        old, new, repeated = values
+        if new != repeated or len(new) < 10:
+            return self.error(tr('Passwords must match and contain at least 10 characters'))
+        def work():
+            try:
+                self.auth.vault.master.change_password(old, new)
+                if self.auth.vault.remember_unlock:
+                    self.auth.vault.local_unlock.remember(self.auth.vault.master)
+                else:
+                    self.auth.vault.local_unlock.forget()
+                def done():
+                    notice = Gtk.MessageDialog(transient_for=self, modal=True, buttons=Gtk.ButtonsType.OK,
+                                               text=tr('Master password changed'))
+                    notice.run()
+                    notice.destroy()
+                    return False
+                GLib.idle_add(done)
+            except Exception as exc:
+                GLib.idle_add(self.error, tr(str(exc)))
+        threading.Thread(target=work, daemon=True).start()
 
     def toggle_sidebar(self):
         self.sidebar.set_visible(not self.sidebar.get_visible())
@@ -288,6 +350,8 @@ class Window(Gtk.ApplicationWindow):
                                 ('Delete', self.delete_session)]:
             item = Gtk.MenuItem(label=tr(label))
             item.connect('activate', lambda _, cb=callback: cb())
+            if label == 'Connect' and row.session.protocol not in ENABLED_PROTOCOLS:
+                item.set_sensitive(False)
             menu.append(item)
         menu.show_all()
         self.context_menu = menu
@@ -307,29 +371,46 @@ class Window(Gtk.ApplicationWindow):
         self.refresh_monitor()
 
     def new_session(self, existing=None):
-        selected = existing or Session(protocol='ssh', name='', port=0)
-        protocols = (selected.protocol, *[p for p in ('ssh', 'local', *PROTOCOLS[2:]) if p != selected.protocol])
+        from .serial_client import BAUD_RATES
+        selected = existing or Session(protocol='ssh', name='', port=22)
+        protocols = (selected.protocol, *[p for p in PROTOCOLS if p != selected.protocol])
+        def choices(value, options):
+            value = str(value)
+            return (value, *[str(v) for v in options if str(v) != value])
         data = self.form('Edit session' if existing else 'New session', {
             'Name': selected.name, 'Protocol': protocols, 'Host / device': selected.host,
-            'User': selected.user, 'Port (0 = default)': str(selected.port), 'Identity file': selected.key,
-            'SSH gateway': selected.gateway, 'X11 forwarding': ('Yes', 'No') if selected.x11 else ('No', 'Yes'),
+            'User': selected.user, 'Port': str(selected.port), 'Identity file': selected.key,
+            'SSH gateway': selected.gateway, 'X11 forwarding': selected.x11,
             'Monitoring': selected.monitoring, 'Password (blank = keep saved)': '',
-            'Save password': selected.save_password})
+            'Save password': selected.save_password,
+            'Baud rate': choices(selected.baud, BAUD_RATES),
+            'Data bits': choices(selected.data_bits, (8, 7, 6, 5)), 'Stop bits': choices(selected.stop_bits, (1, 2)),
+            'Parity': choices(selected.parity, ('none', 'even', 'odd', 'mark', 'space')),
+            'Flow control': choices(selected.flow_control, ('none', 'hardware', 'software'))})
         if not data:
             return
         try:
             protocol = data['Protocol']
-            defaults = {'ssh': 22, 'sftp': 22, 'ftp': 21, 'telnet': 23, 'rdp': 3389, 'vnc': 5900}
-            session = replace(selected, name=data['Name'], protocol=protocol, host=data['Host / device'],
-                              user=data['User'], port=int(data['Port (0 = default)']) or defaults.get(protocol, 22),
-                              key=data['Identity file'], gateway=data['SSH gateway'], x11=data['X11 forwarding'] == 'Yes',
-                              monitoring=data.get('Monitoring', False), save_password=data.get('Save password', False))
+            if protocol not in ENABLED_PROTOCOLS:
+                raise ValueError('This protocol is planned for a future version')
+            ssh, serial, network = protocol == 'ssh', protocol == 'serial', protocol in ('ssh', 'telnet')
+            session = replace(selected, name=data['Name'], protocol=protocol,
+                              host=data['Host / device'].strip() if protocol != 'local' else '',
+                              user=data['User'].strip() if ssh else '', port=int(data['Port']) if network else 22,
+                              key=data['Identity file'] if ssh else '', gateway=data['SSH gateway'] if ssh else '',
+                              x11=ssh and data['X11 forwarding'] in (True, 'Yes'),
+                              monitoring=network and data.get('Monitoring', False), save_password=ssh and data.get('Save password', False),
+                              baud=int(data.get('Baud rate', selected.baud)) if serial else selected.baud,
+                              data_bits=int(data.get('Data bits', selected.data_bits)) if serial else selected.data_bits,
+                              stop_bits=int(data.get('Stop bits', selected.stop_bits)) if serial else selected.stop_bits,
+                              parity=data.get('Parity', selected.parity) if serial else selected.parity,
+                              flow_control=data.get('Flow control', selected.flow_control) if serial else selected.flow_control)
             session.validate()
             if session.protocol == 'local' and session.host:
                 raise ValueError('A remote host requires SSH or another remote protocol. Local starts a shell on this computer.')
             if session.monitoring and session.protocol in ('local', 'serial'):
                 raise ValueError('Monitoring is available for remote resources only')
-            password = data.get('Password (blank = keep saved)', '')
+            password = data.get('Password (blank = keep saved)', '') if ssh else ''
             if password:
                 from .auth import credential_key
                 self.auth.passwords[credential_key(session)] = password
@@ -439,6 +520,15 @@ class Window(Gtk.ApplicationWindow):
         page.destroy()
 
     def open_session(self, session, command=None):
+        if session.protocol not in ENABLED_PROTOCOLS:
+            return self.error(tr('This protocol is planned for a future version'))
+        if session.protocol == 'serial' and command is None:
+            from .serial_support import helper_path
+            try:
+                command = session.command()
+                command[1] = helper_path()
+            except (ValueError, OSError) as exc:
+                return self.error(tr(str(exc)))
         connection = None
         auth_env = None
         try:
@@ -632,7 +722,7 @@ class Window(Gtk.ApplicationWindow):
             return False
         active_page = self.tabs.get_nth_page(self.tabs.get_current_page())
         active = self.terminals.get(active_page, {})
-        needed = {sampling_key(s): s for s in self.sessions if s.monitoring and s.protocol not in ('local', 'serial')}
+        needed = {sampling_key(s): s for s in self.sessions if s.monitoring and s.protocol in ('ssh', 'telnet')}
         connections = {}
         selected = {sampling_key(s): s for s in self.sessions if s.monitoring and s.protocol == 'ssh'}
         for key in list(self.monitor_services):
@@ -665,6 +755,10 @@ class Window(Gtk.ApplicationWindow):
                 self.samples.pop(uid)
         for uid, session in needed.items():
             sample = self.samples.setdefault(uid, {'sampler': RemoteSampler(), 'busy': False, 'last': 0, 'data': None})
+            ready = uid in connections
+            if ready and not sample.get('connection_ready'):
+                sample['last'] = 0
+            sample['connection_ready'] = ready
             if not sample['busy'] and time.monotonic() - sample['last'] >= 10:
                 # No unbounded executor queue when many profiles are selected.
                 if len(self.pending_samples) >= 4:
@@ -693,7 +787,10 @@ class Window(Gtk.ApplicationWindow):
                 error = service.error if service and not service.ready else data.get('error', '')
                 row[3] = tr('Reachable') if data['available'] else tr('Unavailable')
                 row[14] = '#218739' if data['available'] else '#b52a2a'
-                if error and data['available']:
+                if service and service.process.poll() is None and not service.ready:
+                    row[3] = tr('Connecting…')
+                    row[14] = '#aa6900'
+                elif error and data['available']:
                     auth_error = any(text in error.lower() for text in ('permission denied', 'host key', 'password', 'publickey'))
                     row[3] = tr('SSH login required') if auth_error else tr('Metrics unavailable')
                     row[14] = '#aa6900'

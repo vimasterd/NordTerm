@@ -130,6 +130,8 @@ class AuthBroker:
                     # Do not send the target password to a jump host or key-passphrase prompt.
                     expected = f"{session.user + '@' if session.user else ''}{session.host}'s password:"
                     password_prompt = prompt.strip() == expected or (not session.user and prompt.strip().endswith('@' + session.host + "'s password:"))
+                    if not session.gateway and prompt.strip().lower() in ('password:', 'password for ' + session.user.lower() + ':'):
+                        password_prompt = True
                     if password_prompt and not state['used']:
                         state['used'] = True
                         answer = self.passwords.get(credential_key(session))
@@ -217,11 +219,16 @@ class AuthBroker:
 class PasswordStorage:
     """Select the global backend; serialize unlock dialogs on the GTK thread."""
     def __init__(self, window):
-        from .vault import MasterVault, settings
+        from .vault import MasterVault, LocalUnlock, settings
         self.window = window
         self.system = Vault()
         self.master = MasterVault(window.store.root / 'passwords.enc')
-        self.backend = settings(window.store.root).get('password_storage', 'keyring')
+        preferences = settings(window.store.root)
+        self.backend = preferences.get('password_storage', 'keyring')
+        self.remember_unlock = preferences.get('remember_master', True)
+        self.local_unlock = LocalUnlock(self.master.path)
+        if self.remember_unlock:
+            self.local_unlock.restore(self.master)
         self.unlock_lock = threading.Lock()
         self.unlock_cancelled = False
 
@@ -276,6 +283,8 @@ class PasswordStorage:
                 raise OSError(tr('Password vault is locked'))
             try:
                 self.master.unlock(password)
+                if self.remember_unlock:
+                    self.local_unlock.remember(self.master)
             except ValueError as exc:
                 self.unlock_cancelled = True
                 raise OSError(tr(str(exc))) from exc

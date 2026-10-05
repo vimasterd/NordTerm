@@ -45,3 +45,32 @@ class MasterVaultTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vault.unlock('short')
             self.assertFalse(vault.path.exists())
+
+    def test_change_master_password_and_local_unlock(self):
+        from nordterm.vault import LocalUnlock
+        with tempfile.TemporaryDirectory() as root:
+            vault = MasterVault(Path(root) / 'vault.enc')
+            unlock = LocalUnlock(vault.path, Path(root) / 'local')
+            vault.unlock('first-master-password')
+            vault.set('server', 'saved-password')
+            unlock.remember(vault)
+            reopened = MasterVault(vault.path)
+            self.assertTrue(unlock.restore(reopened))
+            self.assertEqual(reopened.get('server'), 'saved-password')
+            before = vault.path.read_bytes()
+            with self.assertRaises(ValueError):
+                reopened.change_password('wrong-master', 'second-master-password')
+            self.assertEqual(vault.path.read_bytes(), before)
+            reopened.change_password('first-master-password', 'second-master-password')
+            self.assertFalse(unlock.restore(MasterVault(vault.path)))
+            unlock.remember(reopened)
+            after = MasterVault(vault.path)
+            self.assertTrue(unlock.restore(after))
+            self.assertEqual(after.get('server'), 'saved-password')
+            with self.assertRaises(ValueError):
+                MasterVault(vault.path).unlock('first-master-password')
+            copied = MasterVault(vault.path)
+            copied.unlock('second-master-password')
+            self.assertEqual(copied.get('server'), 'saved-password')
+            unlock.forget()
+            self.assertFalse(unlock.restore(MasterVault(vault.path)))

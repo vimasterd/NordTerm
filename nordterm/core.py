@@ -9,6 +9,7 @@ import shutil
 import tempfile
 
 PROTOCOLS = ('local', 'ssh', 'sftp', 'ftp', 'telnet', 'rlogin', 'rsh', 'serial', 'rdp', 'vnc', 'xdmcp')
+ENABLED_PROTOCOLS = ('local', 'telnet', 'ssh', 'serial')
 
 def tunnel_endpoint(address, port):
     """Accept a host, host:port or pasted web URL without treating IPv4:port as IPv6."""
@@ -25,6 +26,8 @@ def tunnel_endpoint(address, port):
         address, port = parsed.hostname or '', parsed.port or port
     elif address.count(':') == 1:
         address, port = address.rsplit(':', 1)
+    if address.lower() == 'localhost':
+        address = '127.0.0.1'
     if ':' in address:
         ipaddress.IPv6Address(address)
     elif not re.fullmatch(r'[a-zA-Z0-9_.-]+', address) or address.startswith('-'):
@@ -48,6 +51,10 @@ class Session:
     monitoring: bool = False
     save_password: bool = False
     uid: str = field(default_factory=lambda: uuid.uuid4().hex)
+    data_bits: int = 8
+    stop_bits: int = 1
+    parity: str = 'none'
+    flow_control: str = 'none'
 
     def validate(self):
         if self.protocol not in PROTOCOLS:
@@ -61,13 +68,21 @@ class Session:
                 raise ValueError('Invalid host, username or gateway')
         if self.protocol != 'local' and not self.host:
             raise ValueError('Host or device is required')
-        if self.protocol == 'serial' and not self.host.startswith('/dev/'):
-            raise ValueError('Serial device must be under /dev/')
+        if self.protocol == 'serial':
+            from .serial_client import BAUD_RATES
+            if not self.host.startswith('/dev/'):
+                raise ValueError('Serial device must be under /dev/')
+            if int(self.baud) not in BAUD_RATES:
+                raise ValueError('Unsupported baud rate')
+            if int(self.data_bits) not in (5, 6, 7, 8) or int(self.stop_bits) not in (1, 2) or self.parity not in ('none', 'even', 'odd', 'mark', 'space') or self.flow_control not in ('none', 'hardware', 'software'):
+                raise ValueError('Invalid serial settings')
         if self.gateway and self.protocol not in ('ssh', 'sftp'):
             raise ValueError('Gateway currently supported only for SSH/SFTP')
 
     def command(self):
         self.validate()
+        if self.protocol not in ENABLED_PROTOCOLS:
+            raise ValueError('This protocol is planned for a future version')
         target = f'{self.user}@{self.host}' if self.user else self.host
         opts = []
         if self.key:
@@ -87,7 +102,10 @@ class Session:
         if self.protocol in ('rlogin', 'rsh'):
             return [self.protocol, *(['-l', self.user] if self.user else []), self.host]
         if self.protocol == 'serial':
-            return ['picocom', '-b', str(int(self.baud)), self.host]
+            from .i18n import LANGUAGE
+            return ['/usr/bin/python3', str(Path(__file__).with_name('serial_client.py')), self.host,
+                    '--baud', str(self.baud), '--data-bits', str(self.data_bits), '--stop-bits', str(self.stop_bits),
+                    '--parity', self.parity, '--flow', self.flow_control, '--language', LANGUAGE]
         if self.protocol == 'rdp':
             return ['xfreerdp', f'/v:{self.host}:{self.port}', *([f'/u:{self.user}'] if self.user else []), '/dynamic-resolution']
         if self.protocol == 'vnc':

@@ -20,13 +20,13 @@ opened = []
 original_open = window.open_session
 window.open_session = lambda session, command=None: opened.append((session, command))
 window.form = lambda title, fields: dict(Name='Server', Protocol='ssh', **{'Host / device': 'example.invalid',
-    'User': 'test', 'Port (0 = default)': '22', 'Identity file': '', 'SSH gateway': '',
+    'User': 'test', 'Port': '22', 'Identity file': '', 'SSH gateway': '',
     'X11 forwarding': 'No', 'Monitoring': True})
 window.new_session()
 assert len(window.sessions) == 1 and window.sessions[0].monitoring
 session = window.sessions[0]
 window.form = lambda title, fields: dict(Name='Renamed', Protocol='ssh', **{'Host / device': 'changed.invalid',
-    'User': 'test', 'Port (0 = default)': '2222', 'Identity file': '/tmp/key with spaces', 'SSH gateway': '',
+    'User': 'test', 'Port': '2222', 'Identity file': '/tmp/key with spaces', 'SSH gateway': '',
     'X11 forwarding': 'Yes', 'Monitoring': True})
 window.new_session(session)
 assert len(window.sessions) == 1 and window.sessions[0].uid == session.uid
@@ -79,7 +79,7 @@ assert len(manager.tunnels) == 1
 assert json.loads(manager.path.read_text())[0]['port'] == 5901
 manager.view.get_selection().select_path(0)
 manager.start()
-assert '-L' in opened[-1][1] and '127.0.0.1:5901:localhost:5900' in opened[-1][1]
+assert '-L' in opened[-1][1] and '127.0.0.1:5901:127.0.0.1:5900' in opened[-1][1]
 window.close_tab(manager)
 window.new_tunnel()
 assert len(window.tunnel_page.tunnels) == 1

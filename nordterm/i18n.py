@@ -162,3 +162,29 @@ RU.update({
 RU.update({'SSH connected': 'SSH подключён',
     'Browser: http(s)://{host}:{port}/ + original panel path. Destination on SSH server: {destination}:{remote_port}.':
         'Браузер: http(s)://{host}:{port}/ + прежний путь панели. Назначение на SSH-сервере: {destination}:{remote_port}.'})
+
+RU.update({
+    'Find': 'Найти', 'Replace with': 'Заменить на', 'Previous': 'Назад', 'Next': 'Далее',
+    'Replace': 'Заменить', 'Replace all': 'Заменить всё', 'No matches': 'Совпадений нет',
+    'Replaced: {count}': 'Заменено: {count}', 'Cursors: {count} · Esc to finish': 'Курсоров: {count} · Esc для завершения',
+    'Unlock automatically on this computer': 'Разблокировать автоматически на этом компьютере',
+    'The local unlock key is protected by your Linux account. A copied vault still needs its master password.':
+        'Локальный ключ разблокировки защищён вашей учётной записью Linux. Для переноса хранилища по-прежнему нужен мастер-пароль.',
+    'Change master password': 'Изменить мастер-пароль', 'Current master password': 'Текущий мастер-пароль',
+    'New master password': 'Новый мастер-пароль', 'Master password changed': 'Мастер-пароль изменён',
+    'Existing passwords stay in their original storage. Re-save session passwords after switching.':
+        'Прежние пароли остаются в исходном хранилище. После переключения сохраните пароли сессий заново.',
+})
+
+RU.update({
+    'Coming later': 'Позже', 'This protocol is planned for a future version': 'Этот протокол запланирован для будущей версии',
+    'Host': 'Адрес сервера', 'Port': 'Порт', 'Serial device': 'Последовательный порт', 'Choose device': 'Выбрать порт',
+    'Baud rate': 'Скорость, бод', 'Data bits': 'Биты данных', 'Stop bits': 'Стоп-биты', 'Parity': 'Чётность',
+    'Flow control': 'Управление потоком', 'none': 'Нет', 'even': 'Чётная', 'odd': 'Нечётная',
+    'mark': 'Маркер (1)', 'space': 'Пробел (0)', 'hardware': 'Аппаратное RTS/CTS', 'software': 'Программное XON/XOFF',
+    'Looking for serial devices…': 'Поиск последовательных портов…',
+    'Select a device or enter its /dev/ path.': 'Выберите порт из списка или введите путь /dev/ вручную.',
+    'No serial devices found. Enter the /dev/ path manually.': 'Порты не найдены. Можно ввести путь /dev/ вручную.',
+    'Unsupported baud rate': 'Неподдерживаемая скорость передачи', 'Invalid serial settings': 'Некорректные параметры последовательного порта',
+    'Serial device must be under /dev/': 'Устройство последовательного порта должно находиться в /dev/',
+})

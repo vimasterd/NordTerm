@@ -56,8 +56,8 @@ class RemoteTests(unittest.TestCase):
 
     def test_tunnel_endpoints_and_types(self):
         session = Session(protocol='ssh', host='server')
-        self.assertIn('192.168.1.2:8080:localhost:80', session.tunnel('L', 8080, 'localhost', 80, '192.168.1.2'))
-        self.assertIn('[::1]:8080:localhost:80', session.tunnel('R', 8080, 'localhost', 80, '::1'))
+        self.assertIn('192.168.1.2:8080:127.0.0.1:80', session.tunnel('L', 8080, 'localhost', 80, '192.168.1.2'))
+        self.assertIn('[::1]:8080:127.0.0.1:80', session.tunnel('R', 8080, 'localhost', 80, '::1'))
         self.assertIn('127.0.0.1:8080:[::1]:80', session.tunnel('L', 8080, '::1', 80))
         self.assertIn('127.0.0.1:1080', session.tunnel('D', 1080, '', 0))
         self.assertIn('127.0.0.1:8080:127.0.0.1:21968', session.tunnel('L', 8080, '127.0.0.1:21968', 5901))

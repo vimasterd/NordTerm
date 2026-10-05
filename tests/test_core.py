@@ -65,8 +65,11 @@ class CoreTests(unittest.TestCase):
             self.assertTrue(0 <= data[key] <= 100, data)
 
     def test_protocols(self):
-        for protocol in ('ssh','sftp','ftp','telnet','rlogin','rsh','rdp','vnc','xdmcp'):
+        for protocol in ('ssh','telnet'):
             self.assertTrue(Session(protocol=protocol, host='localhost').command())
+        for protocol in ('sftp', 'ftp', 'rlogin', 'rsh', 'rdp', 'vnc', 'xdmcp'):
+            with self.assertRaises(ValueError):
+                Session(protocol=protocol, host='localhost').command()
         with self.assertRaises(ValueError):
             Session(protocol='serial', host='/tmp/tty').command()
         with self.assertRaises(ValueError):

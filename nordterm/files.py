@@ -1,6 +1,6 @@
 """Asynchronous GIO local/SFTP file browser and remote text editor."""
 from .i18n import tr
-from .editor import source_view
+from .editor import source_view, editor_widget
 import threading
 from gi.repository import Gtk, Gio, GLib, Pango
 
@@ -205,9 +205,7 @@ def open_editor(window, file):
             source.replace_contents_async(content.encode(), state['etag'], False, Gio.FileCreateFlags.NONE, None, saved)
         save.connect('clicked', write)
         page.pack_start(save, False, False, 0)
-        scroll = Gtk.ScrolledWindow()
-        scroll.add(view)
-        page.pack_start(scroll, True, True, 0)
+        page.pack_start(editor_widget(view), True, True, 0)
         page.pack_end(status, False, False, 4)
         window.add_tab(page, source.get_basename())
     file.query_info_async('standard::size', Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT, None, info_done)
@@ -419,8 +417,6 @@ def remote_editor(window, connection, path, result, readonly=False):
     bar.pack_start(save, False, False, 0)
     bar.pack_start(status, True, True, 0)
     page.pack_start(bar, False, False, 0)
-    scroll = Gtk.ScrolledWindow()
-    scroll.add(view)
-    page.pack_start(scroll, True, True, 0)
+    page.pack_start(editor_widget(view), True, True, 0)
     window.add_tab(page, (tr('View file') if readonly else tr('Edit file')) + ' · ' + posixpath.basename(path))
     return page

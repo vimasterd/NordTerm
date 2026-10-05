@@ -7,6 +7,7 @@ import threading
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 root = tempfile.TemporaryDirectory()
 os.environ['XDG_CONFIG_HOME'] = root.name
+os.environ['XDG_DATA_HOME'] = str(Path(root.name) / 'data')
 from nordterm.app import Gtk, GLib, Gio, Window, Session
 from nordterm.editor import source_view
 from nordterm.files import RemoteBrowser, file_icon
@@ -42,6 +43,7 @@ atomic_json(window.store.root / 'settings.json', values)
 window.auth.vault = PasswordStorage(window)
 profile = Session('Encrypted test', 'ssh', 'example.invalid')
 completed = threading.Event()
+prompt_count = [0]
 
 def children(widget):
     yield widget
@@ -54,6 +56,7 @@ def answer():
         if isinstance(dialog, Gtk.Dialog) and dialog.get_visible():
             entries = [child for child in children(dialog) if isinstance(child, Gtk.Entry)]
             if entries:
+                prompt_count[0] += 1
                 for entry in entries:
                     entry.set_text('test-master-password')
                 dialog.response(Gtk.ResponseType.OK)
@@ -68,6 +71,7 @@ def work():
         reopened = PasswordStorage(window)
         assert reopened.get(profile) == 'session-secret-value'
         assert settings(window.store.root) == values
+        assert prompt_count[0] == 1, 'Master password was requested again after reopening'
         assert 'session-secret-value' not in (window.store.root / 'passwords.enc').read_text()
     except Exception as exc:
         errors.append(str(exc))
@@ -88,4 +92,4 @@ GLib.timeout_add_seconds(25, lambda: (errors.append('Timeout'), finish(), False)
 threading.Thread(target=work, daemon=True).start()
 Gtk.main()
 assert not errors, errors
-print('GtkSource line numbers/languages/read-only, file icons/back and master-vault create/reopen dialogs passed')
+print('GtkSource line numbers/languages/read-only, file icons/back and master-vault creation/automatic reopening passed')

@@ -118,3 +118,60 @@ class MasterVault:
 
     def clear(self):
         self.key = self.salt = None
+
+    def change_password(self, old_password, new_password):
+        """Verify the existing password, then atomically re-encrypt every record."""
+        if len(new_password) < 10:
+            raise ValueError('Use at least 10 characters for the master password')
+        with self.lock:
+            document = self._document()
+            salt = base64.b64decode(document['salt'], validate=True)
+            values = self._decode(document, self.derive(old_password, salt))
+            previous_key, previous_salt = self.key, self.salt
+            self.salt = os.urandom(16)
+            self.key = self.derive(new_password, self.salt)
+            try:
+                self._write(values)
+            except Exception:
+                self.key, self.salt = previous_key, previous_salt
+                raise
+
+
+class LocalUnlock:
+    """Optional local unlock key, protected by the Linux account's file permissions.
+
+    Kept outside the portable encrypted vault. Copying passwords.enc alone still
+    requires the master password. This is not protection from the same OS user.
+    """
+    def __init__(self, vault_path, directory=None):
+        import hashlib
+        root = Path(directory) if directory else Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local/share')) / 'nordterm/unlock'
+        identity = hashlib.sha256(str(Path(vault_path).resolve()).encode()).hexdigest()
+        self.path = root / (identity + '.json')
+
+    def remember(self, vault):
+        with vault.lock:
+            vault._read()
+            atomic_json(self.path, {'salt': base64.b64encode(vault.salt).decode(),
+                                    'key': base64.b64encode(vault.key).decode()})
+
+    def restore(self, vault):
+        if not self.path.exists() or not vault.path.exists():
+            return False
+        with vault.lock:
+            try:
+                stat = self.path.stat()
+                if stat.st_uid != os.getuid() or stat.st_mode & 0o077 or stat.st_size > 1024:
+                    return False
+                saved, document = json.loads(self.path.read_text()), vault._document()
+                if saved['salt'] != document['salt']:
+                    return False
+                key = base64.b64decode(saved['key'], validate=True)
+                vault._decode(document, key)
+                vault.key, vault.salt = key, base64.b64decode(saved['salt'], validate=True)
+                return True
+            except (ValueError, OSError, KeyError, TypeError):
+                return False
+
+    def forget(self):
+        self.path.unlink(missing_ok=True)
