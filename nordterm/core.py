@@ -9,7 +9,7 @@ import shutil
 import tempfile
 
 PROTOCOLS = ('local', 'ssh', 'sftp', 'ftp', 'telnet', 'rlogin', 'rsh', 'serial', 'rdp', 'vnc', 'xdmcp')
-ENABLED_PROTOCOLS = ('local', 'telnet', 'ssh', 'serial')
+ENABLED_PROTOCOLS = ('local', 'telnet', 'ssh', 'serial', 'rdp')
 
 def tunnel_endpoint(address, port):
     """Accept a host, host:port or pasted web URL without treating IPv4:port as IPv6."""
@@ -55,6 +55,9 @@ class Session:
     stop_bits: int = 1
     parity: str = 'none'
     flow_control: str = 'none'
+    domain: str = ''
+    rdp_clipboard: bool = True
+    rdp_printers: bool = False
 
     def validate(self):
         if self.protocol not in PROTOCOLS:
@@ -63,11 +66,16 @@ class Session:
             raise ValueError('Session name is required')
         if not 1 <= int(self.port) <= 65535:
             raise ValueError('Port must be between 1 and 65535')
-        for value in (self.host, self.user, self.gateway):
+        for value in (self.host, '' if self.protocol == 'rdp' else self.user, self.gateway):
             if value and (value.startswith('-') or not re.fullmatch(r'[a-zA-Z0-9_@.:[\]/%+~-]+', value)):
                 raise ValueError('Invalid host, username or gateway')
         if self.protocol != 'local' and not self.host:
             raise ValueError('Host or device is required')
+        if self.protocol == 'rdp':
+            if not self.user.strip():
+                raise ValueError('User is required')
+            if any(c in self.user + self.domain for c in '\r\n\x00') or len(self.user + self.domain) > 1024:
+                raise ValueError('Invalid RDP user or domain')
         if self.protocol == 'serial':
             from .serial_client import BAUD_RATES
             if not self.host.startswith('/dev/'):
@@ -107,7 +115,7 @@ class Session:
                     '--baud', str(self.baud), '--data-bits', str(self.data_bits), '--stop-bits', str(self.stop_bits),
                     '--parity', self.parity, '--flow', self.flow_control, '--language', LANGUAGE]
         if self.protocol == 'rdp':
-            return ['xfreerdp', f'/v:{self.host}:{self.port}', *([f'/u:{self.user}'] if self.user else []), '/dynamic-resolution']
+            raise ValueError('RDP sessions open in the embedded desktop view')
         if self.protocol == 'vnc':
             return ['vncviewer', f'{self.host}::{self.port}']
         return ['Xephyr', ':20', '-query', self.host, '-screen', '1280x800', '-once']

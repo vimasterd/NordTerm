@@ -7,6 +7,9 @@ import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+# X11 embedding also works inside Wayland desktops through XWayland.
+if os.environ.get('DISPLAY'):
+    os.environ.setdefault('GDK_BACKEND', 'x11')
 import gi
 
 gi.require_version('Gtk', '3.0')
@@ -49,6 +52,7 @@ class Window(Gtk.ApplicationWindow):
         self.monitor_rows = {}
         self.tunnel_page = None
         self.terminals = {}
+        self.desktops = set()
         self.editors = {}
         self.monitor = None
 
@@ -420,6 +424,7 @@ class Window(Gtk.ApplicationWindow):
             'SSH gateway': selected.gateway, 'X11 forwarding': selected.x11,
             'Monitoring': selected.monitoring, 'Password (blank = keep saved)': '',
             'Save password': selected.save_password,
+            'Domain': selected.domain, 'Share clipboard': selected.rdp_clipboard, 'Redirect printers': selected.rdp_printers,
             'Baud rate': choices(selected.baud, BAUD_RATES),
             'Data bits': choices(selected.data_bits, (8, 7, 6, 5)), 'Stop bits': choices(selected.stop_bits, (1, 2)),
             'Parity': choices(selected.parity, ('none', 'even', 'odd', 'mark', 'space')),
@@ -430,24 +435,27 @@ class Window(Gtk.ApplicationWindow):
             protocol = data['Protocol']
             if protocol not in ENABLED_PROTOCOLS:
                 raise ValueError('This protocol is planned for a future version')
-            ssh, serial, network = protocol == 'ssh', protocol == 'serial', protocol in ('ssh', 'telnet')
+            ssh, serial, network = protocol == 'ssh', protocol == 'serial', protocol in ('ssh', 'telnet', 'rdp')
+            credentialed = protocol in ('ssh', 'rdp')
             session = replace(selected, name=data['Name'], protocol=protocol,
                               host=data['Host / device'].strip() if protocol != 'local' else '',
-                              user=data['User'].strip() if ssh else '', port=int(data['Port']) if network else 22,
+                              user=data['User'].strip() if credentialed else '', port=int(data['Port']) if network else 22,
                               key=data['Identity file'] if ssh else '', gateway=data['SSH gateway'] if ssh else '',
                               x11=ssh and data['X11 forwarding'] in (True, 'Yes'),
-                              monitoring=network and data.get('Monitoring', False), save_password=ssh and data.get('Save password', False),
+                              monitoring=network and data.get('Monitoring', False), save_password=credentialed and data.get('Save password', False),
                               baud=int(data.get('Baud rate', selected.baud)) if serial else selected.baud,
                               data_bits=int(data.get('Data bits', selected.data_bits)) if serial else selected.data_bits,
                               stop_bits=int(data.get('Stop bits', selected.stop_bits)) if serial else selected.stop_bits,
                               parity=data.get('Parity', selected.parity) if serial else selected.parity,
-                              flow_control=data.get('Flow control', selected.flow_control) if serial else selected.flow_control)
+                              flow_control=data.get('Flow control', selected.flow_control) if serial else selected.flow_control,
+                              domain=data.get('Domain', '').strip() if protocol == 'rdp' else '',
+                              rdp_clipboard=data.get('Share clipboard', True), rdp_printers=data.get('Redirect printers', False))
             session.validate()
             if session.protocol == 'local' and session.host:
                 raise ValueError('A remote host requires SSH or another remote protocol. Local starts a shell on this computer.')
             if session.monitoring and session.protocol in ('local', 'serial'):
                 raise ValueError('Monitoring is available for remote resources only')
-            password = data.get('Password (blank = keep saved)', '') if ssh else ''
+            password = data.get('Password (blank = keep saved)', '') if credentialed else ''
             if password:
                 from .auth import credential_key
                 self.auth.passwords[credential_key(session)] = password
@@ -522,12 +530,15 @@ class Window(Gtk.ApplicationWindow):
 
     def confirm_close(self):
         dialog = Gtk.MessageDialog(transient_for=self, modal=True, buttons=Gtk.ButtonsType.YES_NO,
-                                   text=tr('Close running sessions?'), secondary_text=tr('Processes in these terminals will receive SIGHUP.'))
+                                   text=tr('Close running sessions?'), secondary_text=tr('Active connections will be closed.'))
         result = dialog.run() == Gtk.ResponseType.YES
         dialog.destroy()
         return result
 
     def stop(self, page):
+        if page in self.desktops:
+            self.desktops.remove(page)
+            page.stop()
         state = self.terminals.pop(page, None)
         if state:
             self.auth.revoke(state.get('auth_env'))
@@ -545,7 +556,8 @@ class Window(Gtk.ApplicationWindow):
         if page in self.editors and self.editors[page].get_modified() and not self.discard_edits():
             return
         self.editors.pop(page, None)
-        if page in self.terminals and self.terminals[page]['pid'] and not self.confirm_close():
+        if ((page in self.terminals and self.terminals[page]['pid']) or
+                (page in self.desktops and page.running)) and not self.confirm_close():
             return
         self.stop(page)
         if page is self.monitor:
@@ -559,6 +571,17 @@ class Window(Gtk.ApplicationWindow):
     def open_session(self, session, command=None):
         if session.protocol not in ENABLED_PROTOCOLS:
             return self.error(tr('This protocol is planned for a future version'))
+        if session.protocol == 'rdp' and command is None:
+            from .rdp import Desktop
+            try:
+                session.validate()
+                page = Desktop(self, session)
+            except (ValueError, OSError) as exc:
+                return self.error(exc)
+            self.desktops.add(page)
+            self.add_tab(page, 'RDP · ' + session.name)
+            GLib.timeout_add(100, lambda: (page.start() if page in self.desktops else None) or False)
+            return page
         if session.protocol in ('serial', 'telnet') and command is None:
             from .serial_support import helper_path
             try:
@@ -942,7 +965,7 @@ class Window(Gtk.ApplicationWindow):
     def on_close(self, *_):
         if any(buf.get_modified() for buf in self.editors.values()) and not self.discard_edits():
             return True
-        return bool(any(s['pid'] for s in self.terminals.values()) and not self.confirm_close())
+        return bool((any(s['pid'] for s in self.terminals.values()) or any(p.running for p in self.desktops)) and not self.confirm_close())
 
     def destroyed(self, *_):
         self.closed = True
@@ -950,6 +973,8 @@ class Window(Gtk.ApplicationWindow):
         self.pool.shutdown(wait=False, cancel_futures=True)
         for service in list(self.monitor_services.values()) + list(self.tunnel_states.values()):
             service.stop()
+        for page in list(self.desktops):
+            self.stop(page)
         self.auth.close()
         for page in list(self.terminals):
             self.stop(page)

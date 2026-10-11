@@ -20,12 +20,17 @@ def errors(title, data):
         protocol = data['Protocol']
         if protocol != 'local':
             required('Host / device')
-        if protocol in ('ssh', 'telnet'):
+        if protocol in ('ssh', 'telnet', 'rdp'):
             port('Port')
         for key in (('Host / device', 'User', 'SSH gateway') if protocol == 'ssh' else ('Host / device',) if protocol != 'local' else ()):
             value = data[key].strip()
             if value and (value.startswith('-') or not re.fullmatch(r'[a-zA-Z0-9_@.:[\]/%+~-]+', value)):
                 result[key] = 'Invalid host, username or gateway'
+        if protocol == 'rdp':
+            required('User')
+            for key in ('User', 'Domain'):
+                if any(c in str(data.get(key, '')) for c in '\r\n\x00'):
+                    result[key] = 'Invalid RDP user or domain'
         if protocol == 'serial' and data['Host / device'].strip() and not data['Host / device'].strip().startswith('/dev/'):
             result['Host / device'] = 'Serial device must be under /dev/'
     elif title == 'SSH tunnel':

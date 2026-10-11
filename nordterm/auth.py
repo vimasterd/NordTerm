@@ -28,7 +28,10 @@ sys.stdout.write(answer+'\\n')
 
 
 def credential_key(session):
-    return hashlib.sha256(json.dumps([session.uid, session.host, session.user, session.port, session.gateway]).encode()).hexdigest()
+    identity = [session.uid, session.host, session.user, session.port, session.gateway]
+    if session.protocol == 'rdp':
+        identity += ['rdp', session.domain]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
 class Vault:
@@ -155,7 +158,7 @@ class AuthBroker:
             if self.closed:
                 event.set()
                 return False
-            dialog = Gtk.Dialog(title=tr('SSH authentication') + ' · ' + session.name,
+            dialog = Gtk.Dialog(title=tr('RDP authentication' if session.protocol == 'rdp' else 'SSH authentication') + ' · ' + session.name,
                                 transient_for=self.window, modal=True)
             dialog.add_buttons(tr('Cancel'), Gtk.ResponseType.CANCEL, tr('Continue'), Gtk.ResponseType.OK)
             box = dialog.get_content_area()

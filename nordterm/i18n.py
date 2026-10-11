@@ -177,6 +177,16 @@ RU.update({
 })
 
 RU.update({
+    'RDP password must be at most 512 bytes without line breaks': 'Пароль RDP должен быть не длиннее 512 байт и не содержать переводов строк',
+    'Active connections will be closed.': 'Активные подключения будут закрыты.',
+    'Domain': 'Домен', 'Share clipboard': 'Общий буфер обмена', 'Redirect printers': 'Перенаправлять принтеры',
+    'User is required': 'Введите имя пользователя', 'Invalid RDP user or domain': 'Некорректный пользователь или домен RDP',
+    'RDP authentication': 'Авторизация RDP', 'Reconnect': 'Переподключиться', 'Connected': 'Подключено',
+    'Connection details': 'Подробности подключения', 'Verify the RDP server certificate': 'Проверьте сертификат сервера RDP',
+    'Remember this certificate': 'Запомнить этот сертификат',
+    'RDP connection failed. See connection details.': 'Ошибка RDP. См. подробности подключения.',
+    'The bundled RDP client is missing. Reinstall NordTerm.': 'Встроенный клиент RDP отсутствует. Переустановите NordTerm.',
+    'Embedded RDP requires X11 or XWayland. Restart NordTerm with GDK_BACKEND=x11.': 'Для встроенного RDP нужен X11 или XWayland. Перезапустите NordTerm с GDK_BACKEND=x11.',
     'This field is required': 'Заполните это поле',
     'Coming later': 'Позже', 'This protocol is planned for a future version': 'Этот протокол запланирован для будущей версии',
     'Host': 'Адрес сервера', 'Port': 'Порт', 'Serial device': 'Последовательный порт', 'Choose device': 'Выбрать порт',

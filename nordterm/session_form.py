@@ -9,7 +9,7 @@ from .i18n import tr
 def configure_session_form(dialog, grid, widgets, labels):
     protocol = widgets['Protocol']
     initial = protocol.get_active_id()
-    ports = {'ssh': '22', 'telnet': '23'}
+    ports = {'ssh': '22', 'telnet': '23', 'rdp': '3389'}
     if initial in ports:
         ports[initial] = widgets['Port'].get_text()
     state = {'protocol': initial, 'closed': False, 'generation': 0, 'scanned': False}
@@ -69,6 +69,7 @@ def configure_session_form(dialog, grid, widgets, labels):
         'telnet': {'Host / device', 'Port', 'Monitoring'},
         'ssh': {'Host / device', 'Port', 'User', 'Identity file', 'SSH gateway', 'X11 forwarding',
                 'Monitoring', 'Password (blank = keep saved)', 'Save password'},
+        'rdp': {'Host / device', 'Port', 'User', 'Domain', 'Password (blank = keep saved)', 'Save password', 'Share clipboard', 'Redirect printers'},
         'serial': {'Host / device', 'Baud rate', 'Data bits', 'Stop bits', 'Parity', 'Flow control'},
     }
     def changed(*_):

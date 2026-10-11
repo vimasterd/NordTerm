@@ -1,6 +1,7 @@
 version: 1
 script:
   - mkdir -p AppDir/usr/share/nordterm AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/scalable/apps
+  - cp -a build/rdp/usr/. AppDir/usr/
   - cp -r nordterm AppDir/usr/share/nordterm/
   - cp packaging/appimage-launcher.py AppDir/usr/share/nordterm/launch.py
   - cp packaging/openssl.cnf AppDir/usr/share/nordterm/openssl.cnf
@@ -12,7 +13,7 @@ AppDir:
     id: io.github.vimasterd.NordTerm
     name: NordTerm
     icon: io.github.vimasterd.NordTerm
-    version: 0.5.1
+    version: 0.6.0
     exec: usr/bin/python3
     exec_args: '$APPDIR/usr/share/nordterm/launch.py $@'
   apt:

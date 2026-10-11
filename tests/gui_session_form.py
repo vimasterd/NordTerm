@@ -31,7 +31,7 @@ def drive():
         protocol = field('Protocol')
         assert isinstance(protocol, ChoiceButton)
         for row in protocol.rows.get_children():
-            assert row.get_sensitive() == (row.identity in ('ssh', 'local', 'telnet', 'serial'))
+            assert row.get_sensitive() == (row.identity in ('ssh', 'local', 'telnet', 'serial', 'rdp'))
         port = field('Port')
         assert port.get_text() == '22'
         assert field('User').get_visible()
@@ -46,6 +46,10 @@ def drive():
         assert port.get_text() == '2222'
         protocol.set_active_id('telnet')
         assert port.get_text() == '2323'
+        protocol.set_active_id('rdp')
+        assert port.get_text() == '3389'
+        assert field('Domain').get_visible() and field('Share clipboard').get_visible()
+        assert field('Redirect printers').get_visible() and not field('Identity file').get_visible()
         protocol.set_active_id('serial')
         assert not port.get_visible() and field('Baud rate').get_visible()
         assert not field('Save password').get_visible()
