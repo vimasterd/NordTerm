@@ -1,7 +1,7 @@
 """Connect to the disposable xrdp fixture with the real embedded FreeRDP."""
 import os
 from pathlib import Path
-import sys,tempfile,time,subprocess,threading
+import sys,tempfile,time,subprocess,threading,re
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 root=tempfile.TemporaryDirectory();os.environ['XDG_CONFIG_HOME']=root.name
 from nordterm.app import Gtk,GLib,Gdk,Window,Session
@@ -63,6 +63,13 @@ def keyboard():
    try:
     logs=list(Path('/home/nordtermrdp').glob('.xorgxrdp.*.log'))
     display=':'+max(logs,key=lambda p:p.stat().st_mtime).name.split('.')[2]
+    for attempt in range(30):
+     resolution=subprocess.check_output(['runuser','-u','nordtermrdp','--','env','DISPLAY='+display,'XAUTHORITY=/home/nordtermrdp/.Xauthority','xrandr','--current'],text=True)
+     match=re.search(r'current (\d+) x (\d+)',resolution)
+     if match and tuple(map(int,match.groups()))==target_size[0]:break
+     time.sleep(.2)
+    else:raise AssertionError('Remote resolution did not follow viewport: '+resolution+' expected '+str(target_size))
+    print('Remote desktop resolution follows viewport:',target_size[0],flush=True)
     command=['runuser','-u','nordtermrdp','--','env','DISPLAY='+display,'XAUTHORITY=/home/nordtermrdp/.Xauthority','xclip','-selection','clipboard']
     if sharing:
      received=subprocess.check_output(command+['-o'],timeout=10)
@@ -79,7 +86,12 @@ def keyboard():
     GLib.idle_add(request)
    except Exception as exc:
     errors.append(exc);GLib.idle_add(finish)
-  threading.Thread(target=remote,daemon=True).start()
+  target_size=[]
+  def resized():
+   target_size.append((page.socket.get_allocated_width()//2*2,page.socket.get_allocated_height()//2*2))
+   threading.Thread(target=remote,daemon=True).start()
+   return False
+  GLib.timeout_add(1000,resized)
  except Exception as exc:errors.append(exc);finish()
  return False
 def finish():

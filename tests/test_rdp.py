@@ -13,6 +13,8 @@ class RdpTests(unittest.TestCase):
             store=Store(root);store.save([s]);self.assertEqual(store.load()[0],s)
         data=arguments(s,1234,1000,600,'secret').decode().splitlines()
         self.assertIn('/parent-window:1234',data)
+        self.assertIn('/dynamic-resolution',data)
+        self.assertNotIn('/smart-sizing',data)
         self.assertIn('/d:LAB',data)
         self.assertIn('-clipboard',data)
         self.assertIn('/printer',data)
