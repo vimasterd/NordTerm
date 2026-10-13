@@ -71,11 +71,12 @@ class Window(Gtk.ApplicationWindow):
             self.store_broken = False
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.add(root)
-        toolbar = Gtk.Box(spacing=5)
+        toolbar = self.toolbar = Gtk.Box(spacing=5)
+        self.rdp_fullscreen = None
         toolbar.set_border_width(8)
         for label, callback in [('＋ Session', self.new_session), ('⌘ Terminal', lambda: self.open_session(Session())),
                                 ('▥ Monitoring', self.open_monitor), ('⇄ Tunnels', self.new_tunnel),
-                                ('☰', self.toggle_sidebar), ('Editor', self.editor), ('Multi-exec', self.broadcast),
+                                ('Sidebar', self.toggle_sidebar), ('Editor', self.editor), ('Multi-exec', self.broadcast),
                                 ('Macro', self.macro), ('Tools', self.tools), ('Settings', self.settings)]:
             toolbar.pack_start(button(label, callback), False, False, 0)
         language = ChoiceButton()
@@ -363,9 +364,37 @@ class Window(Gtk.ApplicationWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def toggle_sidebar(self):
+        if self.rdp_fullscreen:
+            return
         self.sidebar.set_visible(not self.sidebar.get_visible())
+        self.sidebar.set_no_show_all(not self.sidebar.get_visible())
+
+    def toggle_rdp_fullscreen(self, page):
+        if self.rdp_fullscreen:
+            old_page, sidebar_visible = self.rdp_fullscreen
+            self.rdp_fullscreen = None
+            self.unfullscreen()
+            self.toolbar.show()
+            self.status.show()
+            self.tabs.set_show_tabs(True)
+            self.sidebar.set_no_show_all(not sidebar_visible)
+            self.sidebar.set_visible(sidebar_visible)
+            old_page.fullscreen_button.set_label(tr('Full screen'))
+        else:
+            self.rdp_fullscreen = (page, self.sidebar.get_visible())
+            self.sidebar.set_no_show_all(True)
+            self.sidebar.hide()
+            self.toolbar.hide()
+            self.status.hide()
+            self.tabs.set_show_tabs(False)
+            page.fullscreen_button.set_label(tr('Exit full screen'))
+            self.fullscreen()
+        GLib.idle_add(page.focus_remote)
+
 
     def switch_page(self, notebook, page, number):
+        if page in self.desktops:
+            GLib.idle_add(page.focus_remote)
         state = self.terminals.get(page, {})
         if state.get('browser'):
             self.file_stack.set_visible_child(state['browser'])
@@ -559,6 +588,8 @@ class Window(Gtk.ApplicationWindow):
         if ((page in self.terminals and self.terminals[page]['pid']) or
                 (page in self.desktops and page.running)) and not self.confirm_close():
             return
+        if self.rdp_fullscreen and self.rdp_fullscreen[0] is page:
+            self.toggle_rdp_fullscreen(page)
         self.stop(page)
         if page is self.monitor:
             self.monitor = None
@@ -660,6 +691,9 @@ class Window(Gtk.ApplicationWindow):
         return page
 
     def keypress(self, widget, event):
+        page = self.tabs.get_nth_page(self.tabs.get_current_page())
+        if page in self.desktops:
+            return False
         if event.state & Gdk.ModifierType.CONTROL_MASK and event.state & Gdk.ModifierType.SHIFT_MASK:
             key = Gdk.keyval_name(event.keyval).lower()
             page = self.tabs.get_nth_page(self.tabs.get_current_page())

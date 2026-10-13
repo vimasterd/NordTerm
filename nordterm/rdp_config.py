@@ -22,7 +22,7 @@ def arguments(session, parent, width, height, password):
         host = '[' + host + ']'
     args = [f'/v:{host}:{session.port}', f'/u:{session.user}', f'/p:{password}',
             f'/parent-window:{int(parent)}', f'/size:{max(320,width)}x{max(240,height)}',
-            '/smart-sizing', '-decorations', '-grab-keyboard',
+            '/smart-sizing', '-decorations', '+grab-keyboard',
             '-toggle-fullscreen', '/log-level:WARN', '/timeout:15000',
             '+clipboard' if session.rdp_clipboard else '-clipboard']
     if session.domain:

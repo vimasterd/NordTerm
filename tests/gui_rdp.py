@@ -19,6 +19,7 @@ sharing=os.environ.get('NORDTERM_TEST_SHARE','1')=='1'
 s=Session('RDP fixture','rdp','127.0.0.1',user='nordtermrdp',port=3399,rdp_printers=sharing,rdp_clipboard=sharing)
 w.auth.passwords[credential_key(s)]='NordTerm-fixture-42'
 Path('/out/rdp-printers.log').unlink(missing_ok=True)
+Path('/tmp/nordterm-rdp-key-test').unlink(missing_ok=True)
 os.environ['LD_PRELOAD']='/out/rdp-cups-trace.so'
 page=w.open_session(s)
 start=time.monotonic();errors=[]
@@ -39,8 +40,24 @@ def resources():
   local=Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
   local.set_text('NORDTERM_LOCAL_CLIP',-1)
   xid=str(page.socket.get_plug_window().get_xid())
-  subprocess.run(['xdotool','windowfocus',xid,'type','--window',xid,'--clearmodifiers','printf NORDTERM_KEYS > /tmp/nordterm-rdp-key-test'],check=True)
-  subprocess.run(['xdotool','key','--window',xid,'Return'],check=True)
+  subprocess.run(['xdotool','windowfocus',str(w.get_window().get_xid()),'mousemove','--window',xid,'100','100'],check=True)
+  # Let GTK deliver enter/focus events; no direct focus or synthetic send to the RDP child.
+  GLib.timeout_add(500,keyboard)
+ except Exception as exc:errors.append(exc);finish()
+ return False
+def keyboard():
+ try:
+  local=Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+  subprocess.run(['xdotool','type','--clearmodifiers','printf NORDTERM_KEYS > /tmp/nordterm-rdp-key-test'],check=True)
+  subprocess.run(['xdotool','key','Return'],check=True)
+  w.toggle_sidebar()
+  assert not w.sidebar.get_visible()
+  w.toggle_rdp_fullscreen(page)
+  assert not w.toolbar.get_visible() and not w.tabs.get_show_tabs()
+  w.toggle_rdp_fullscreen(page)
+  assert not w.sidebar.get_visible() and w.tabs.get_show_tabs()
+  w.toggle_sidebar()
+  assert w.sidebar.get_visible()
   w.resize(1300,850)
   def remote():
    try:

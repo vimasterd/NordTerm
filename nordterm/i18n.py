@@ -199,3 +199,5 @@ RU.update({
     'Unsupported baud rate': 'Неподдерживаемая скорость передачи', 'Invalid serial settings': 'Некорректные параметры последовательного порта',
     'Serial device must be under /dev/': 'Устройство последовательного порта должно находиться в /dev/',
 })
+
+RU.update({'Sidebar': 'Боковая панель', 'Full screen': 'На весь экран', 'Exit full screen': 'Выйти из полного экрана'})

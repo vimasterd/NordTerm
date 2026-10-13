@@ -34,10 +34,21 @@ class Desktop(Gtk.Box):
         reconnect = Gtk.Button(label=tr('Reconnect'))
         reconnect.connect('clicked', lambda *_: self.start())
         bar.pack_end(reconnect, False, False, 0)
+        sidebar = Gtk.Button(label=tr('Sidebar'))
+        sidebar.connect('clicked', lambda *_: self.window.toggle_sidebar())
+        bar.pack_end(sidebar, False, False, 0)
+        self.fullscreen_button = Gtk.Button(label=tr('Full screen'))
+        self.fullscreen_button.connect('clicked', lambda *_: self.window.toggle_rdp_fullscreen(self))
+        bar.pack_end(self.fullscreen_button, False, False, 0)
         self.pack_start(bar, False, False, 0)
         self.socket = Gtk.Socket()
         self.socket.set_size_request(320, 240)
-        self.socket.connect('plug-added', lambda *_: self.status.set_text(tr('Connected')))
+        self.socket.connect('plug-added', self.plug_added)
+        self.socket.set_can_focus(True)
+        self.socket.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.socket.connect('enter-notify-event', lambda *_: self.focus_remote())
+        self.socket.connect('button-press-event', lambda *_: self.focus_remote())
+        self.socket.connect('focus-in-event', lambda *_: self.focus_remote())
         self.socket.connect('plug-removed', lambda *_: True)
         self.pack_start(self.socket, True, True, 0)
         expander = Gtk.Expander(label=tr('Connection details'))
@@ -47,6 +58,18 @@ class Desktop(Gtk.Box):
         expander.add(scroll)
         self.pack_end(expander, False, False, 0)
         self.connect('destroy', lambda *_: self.stop())
+
+    def plug_added(self, *_):
+        self.status.set_text(tr('Connected'))
+        GLib.idle_add(self.focus_remote)
+
+    def focus_remote(self):
+        # FreeRDP is a native child window, not a GTK widget. GTK focus alone
+        # does not move the X keyboard focus into that child.
+        plug = self.socket.get_plug_window()
+        if plug and self.get_mapped() and self.window.is_active():
+            plug.focus(Gdk.CURRENT_TIME)
+        return False
 
     def stop(self):
         with self.process_lock:
