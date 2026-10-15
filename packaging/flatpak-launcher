@@ -1,3 +1,5 @@
 #!/bin/sh
+# Use the same NordTerm settings and password vault as the AppImage.
+export XDG_CONFIG_HOME="${HOST_XDG_CONFIG_HOME:-$HOME/.config}"
 export PYTHONPATH=/app/share/nordterm
 exec python3 -m nordterm "$@"

@@ -10,6 +10,8 @@ from dataclasses import replace
 # X11 embedding also works inside Wayland desktops through XWayland.
 if os.environ.get('DISPLAY'):
     os.environ.setdefault('GDK_BACKEND', 'x11')
+# A consistent dark appearance in both packaged runtimes.
+os.environ['GTK_THEME'] = 'Adwaita:dark'
 import gi
 
 gi.require_version('Gtk', '3.0')
@@ -40,6 +42,7 @@ class Window(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title=tr('NordTerm — Linux workspace'))
         self.set_default_size(1200, 760)
+        Gtk.Settings.get_default().set_property('gtk-application-prefer-dark-theme', True)
         style = Gtk.CssProvider()
         style.load_from_data(b"button.nordterm-file-action { min-width: 20px; min-height: 20px; padding: 3px; } .nordterm-sidebar header tab { padding: 4px; min-width: 16px; }")
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)

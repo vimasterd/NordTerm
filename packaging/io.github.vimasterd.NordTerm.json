@@ -13,7 +13,8 @@
     "--filesystem=home",
     "--talk-name=org.freedesktop.Flatpak",
     "--talk-name=org.freedesktop.secrets",
-    "--socket=cups"
+    "--socket=cups",
+    "--filesystem=xdg-config/nordterm"
   ],
   "modules": [
     {
@@ -133,7 +134,8 @@
         "cp -r nordterm /app/share/nordterm/",
         "install -m755 packaging/flatpak-launcher /app/bin/nordterm",
         "install -Dm644 packaging/io.github.vimasterd.NordTerm.desktop /app/share/applications/io.github.vimasterd.NordTerm.desktop",
-        "install -Dm644 packaging/io.github.vimasterd.NordTerm.svg /app/share/icons/hicolor/scalable/apps/io.github.vimasterd.NordTerm.svg"
+        "install -Dm644 packaging/io.github.vimasterd.NordTerm.svg /app/share/icons/hicolor/scalable/apps/io.github.vimasterd.NordTerm.svg",
+        "install -Dm644 packaging/io.github.vimasterd.NordTerm.metainfo.xml /app/share/metainfo/io.github.vimasterd.NordTerm.metainfo.xml"
       ],
       "sources": [
         {

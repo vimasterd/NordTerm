@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.vimasterd.NordTerm</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>NordTerm</name>
+  <summary>Terminal and remote sessions workspace</summary>
+  <summary xml:lang="ru">Терминал и управление удалёнными подключениями</summary>
+  <description><p>Manage SSH, Telnet, serial and embedded RDP sessions, transfer files and monitor remote systems.</p></description>
+  <launchable type="desktop-id">io.github.vimasterd.NordTerm.desktop</launchable>
+  <url type="homepage">https://github.com/vimasterd/NordTerm</url>
+  <releases><release version="0.6.3" date="2026-10-15"/></releases>
+</component>
